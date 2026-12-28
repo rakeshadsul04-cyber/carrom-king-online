@@ -4,7 +4,7 @@ Handcrafted multiplayer **Carrom King Online** web app, zero-dependency Node.js 
 
 ## Download Android APK (Offline)
 
-Grab the latest signed `carrom-king-v1.0.apk` from the [**Releases**](https://github.com/rakeshadsul04-cyber/carrom-king-online/releases) page (Android 7.0+ / API 24–35, v2/v3 signed, 230 KB).
+**[Download carrom-king-v1.0.apk (230 KB)](https://github.com/rakeshadsul04-cyber/carrom-king-online/raw/v1.0.0/releases/carrom-king-v1.0.apk)** — or visit the [**Releases**](https://github.com/rakeshadsul04-cyber/carrom-king-online/releases/tag/v1.0.0) page (Android 7.0+ / API 24–35, v2/v3 signed).
 
 ## Features
 

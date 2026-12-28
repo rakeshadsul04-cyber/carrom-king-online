@@ -15,10 +15,10 @@
   const FIXED_DT = 1 / 60;
   const SUBSTEPS = 4;
   const BOARD_HALF = 5.0;
-  const POCKET_POS = 4.50;
-  const POCKET_RADIUS = 0.44;
-  const POCKET_CAPTURE_COIN = 0.43;
-  const POCKET_CAPTURE_STRIKER = 0.40;
+  const POCKET_POS = 4.46;
+  const POCKET_RADIUS = 0.48;
+  const POCKET_CAPTURE_COIN = 0.47;
+  const POCKET_CAPTURE_STRIKER = 0.43;
   const POCKETS = [
     { x: -POCKET_POS, z: -POCKET_POS }, // 0: top-left
     { x: POCKET_POS, z: -POCKET_POS },  // 1: top-right
@@ -26,8 +26,8 @@
     { x: -POCKET_POS, z: POCKET_POS }   // 3: bottom-left
   ];
 
-  const COIN_RADIUS = 0.24;
-  const STRIKER_RADIUS = 0.30;
+  const COIN_RADIUS = 0.29;
+  const STRIKER_RADIUS = 0.35;
   const COIN_MASS = 1.0;
   const STRIKER_MASS = 2.6;
 
@@ -226,18 +226,18 @@
       queen = pieces[pieces.length - 1];
     }
 
-    // Inner ring: 6 alternating coins at radius 0.50 (zero overlap with center queen & neighbors)
-    const rInner = 0.50;
+    // Inner ring: 6 alternating coins at radius 0.60 (zero overlap with center queen & neighbors)
+    const rInner = 0.60;
     for (let i = 0; i < 6; i++) {
       const ang = (i * 60 - 90) * Math.PI / 180;
       const kind = i % 2 === 0 ? 'white' : 'black';
       pushPiece(kind, Math.cos(ang) * rInner, Math.sin(ang) * rInner);
     }
 
-    // Outer ring: 6 corner coins (white) at r = 1.00 + 6 edge-mid coins (black) at r = 0.8660254
-    // Hex-packed geometry guarantees >= 0.50 center spacing for all pairs (coin diameter = 0.48)
-    const rCorner = 1.00;
-    const rMid = 0.8660254;
+    // Outer ring: 6 corner coins (white) at r = 1.20 + 6 edge-mid coins (black) at r = 1.0392305
+    // Hex-packed geometry guarantees >= 0.60 center spacing for all pairs (coin diameter = 0.58)
+    const rCorner = 1.20;
+    const rMid = 1.0392305;
     for (let i = 0; i < 6; i++) {
       const angC = (i * 60 - 90) * Math.PI / 180;
       pushPiece('white', Math.cos(angC) * rCorner, Math.sin(angC) * rCorner);
@@ -266,6 +266,7 @@
       this.shotCount = 0;
       this.points = [0, 0];
       this.coinsPotted = [0, 0];
+      this.streaks = [0, 0];
       this.queenState = this.ruleMode === 'disc' ? 'none' : 'board';
       this.queenOwner = null;
       this.simSteps = 0;
@@ -329,7 +330,7 @@
       return { ok: true, x: clamped };
     }
 
-    strike(seat, dx, dz, power, sx) {
+    strike(seat, dx, dz, power, sx, boost) {
       if (this.phase !== 'aim') {
         return { ok: false, error: 'Shot already in progress or match ended' };
       }
@@ -355,7 +356,8 @@
       const nx = dx / len;
       const nz = dz / len;
       const p = clamp(power, 0.05, 1.0);
-      const speed = MIN_STRIKE_SPEED + p * (MAX_STRIKE_SPEED - MIN_STRIKE_SPEED);
+      const baseSpeed = MIN_STRIKE_SPEED + p * (MAX_STRIKE_SPEED - MIN_STRIKE_SPEED);
+      const speed = baseSpeed * (boost ? 1.22 : 1.0);
 
       this.striker.state = 'active';
       this.striker.vx = nx * speed;
@@ -365,7 +367,7 @@
       this.simSteps = 0;
       this.shotCount += 1;
 
-      return { ok: true, shotCount: this.shotCount, speed };
+      return { ok: true, shotCount: this.shotCount, speed, boost: !!boost };
     }
 
     step(dt) {
@@ -616,7 +618,7 @@
         return;
       }
       for (let ring = 1; ring <= 8; ring++) {
-        const r = ring * 0.52;
+        const r = ring * 0.62;
         const count = 16;
         for (let k = 0; k < count; k++) {
           const ang = (k / count) * Math.PI * 2;
@@ -773,6 +775,13 @@
         this.striker.x = this.findClearBaselineX(nextTurn, 0);
       }
 
+      if (ev.foul) {
+        this.streaks[shooter] = 0;
+      } else if (ownPotted > 0 || ev.queen) {
+        this.streaks[shooter] = (this.streaks[shooter] || 0) + 1;
+      } else {
+        this.streaks[shooter] = 0;
+      }
       const eventsCopy = {
         white: ev.white,
         black: ev.black,
@@ -788,6 +797,7 @@
         keepTurn,
         nextTurn,
         outcome,
+        streak: this.streaks[shooter],
         events: eventsCopy,
         winner: this.winner,
         phase: this.phase
@@ -809,6 +819,7 @@
         shotCount: this.shotCount,
         points: [this.points[0], this.points[1]],
         coinsPotted: [this.coinsPotted[0], this.coinsPotted[1]],
+        streaks: [this.streaks[0] || 0, this.streaks[1] || 0],
         queenState: this.queenState,
         queenOwner: this.queenOwner,
         pieces: this.pieces.map((p) => ({
@@ -835,6 +846,7 @@
       this.shotCount = snap.shotCount;
       this.points = [snap.points[0], snap.points[1]];
       this.coinsPotted = [snap.coinsPotted[0], snap.coinsPotted[1]];
+      this.streaks = Array.isArray(snap.streaks) ? [snap.streaks[0] || 0, snap.streaks[1] || 0] : [0, 0];
       this.queenState = snap.queenState;
       this.queenOwner = snap.queenOwner;
 
@@ -869,24 +881,16 @@
     }
   }
 
-  // Ray-cast aim preview against active coins and board walls
-  function computeAimPreview(match, sx, sz, dx, dz) {
-    const len = Math.hypot(dx, dz);
-    if (len < 1e-6) return null;
-    const nx = dx / len;
-    const nz = dz / len;
-    const sr = match.striker ? match.striker.r : STRIKER_RADIUS;
-
+  function raycastFirst(match, ox, oz, nx, nz, sr) {
     let bestT = 1e9;
     let hitPiece = null;
 
-    // Check active coins (swept circle ray intersection)
     for (let i = 0; i < match.pieces.length; i++) {
       const p = match.pieces[i];
       if (p === match.striker || p.state !== 'active') continue;
       const R = sr + p.r;
-      const ocx = sx - p.x;
-      const ocz = sz - p.z;
+      const ocx = ox - p.x;
+      const ocz = oz - p.z;
       const b = ocx * nx + ocz * nz;
       const c = ocx * ocx + ocz * ocz - R * R;
       const disc = b * b - c;
@@ -898,17 +902,16 @@
       }
     }
 
-    // Check walls
     const lim = BOARD_HALF - sr;
     let wallT = 1e9;
-    if (nx > 1e-6) wallT = Math.min(wallT, (lim - sx) / nx);
-    if (nx < -1e-6) wallT = Math.min(wallT, (-lim - sx) / nx);
-    if (nz > 1e-6) wallT = Math.min(wallT, (lim - sz) / nz);
-    if (nz < -1e-6) wallT = Math.min(wallT, (-lim - sz) / nz);
+    if (nx > 1e-6) wallT = Math.min(wallT, (lim - ox) / nx);
+    if (nx < -1e-6) wallT = Math.min(wallT, (-lim - ox) / nx);
+    if (nz > 1e-6) wallT = Math.min(wallT, (lim - oz) / nz);
+    if (nz < -1e-6) wallT = Math.min(wallT, (-lim - oz) / nz);
 
     if (hitPiece && bestT < wallT) {
-      const hitX = sx + nx * bestT;
-      const hitZ = sz + nz * bestT;
+      const hitX = ox + nx * bestT;
+      const hitZ = oz + nz * bestT;
       const ddx = hitPiece.x - hitX;
       const ddz = hitPiece.z - hitZ;
       const dlen = Math.hypot(ddx, ddz) || 1;
@@ -920,20 +923,58 @@
         targetX: hitPiece.x,
         targetZ: hitPiece.z,
         deflectDx: ddx / dlen,
-        deflectDz: ddz / dlen
+        deflectDz: ddz / dlen,
+        lim
       };
     }
 
     const t = Math.max(0, wallT);
     return {
       hitKind: 'wall',
-      hitX: sx + nx * t,
-      hitZ: sz + nz * t,
+      hitX: ox + nx * t,
+      hitZ: oz + nz * t,
       targetX: null,
       targetZ: null,
       deflectDx: nx,
-      deflectDz: nz
+      deflectDz: nz,
+      lim
     };
+  }
+
+  // Ray-cast aim preview against active coins and board walls (+ optional 2nd bank rebound)
+  function computeAimPreview(match, sx, sz, dx, dz, withBank) {
+    const len = Math.hypot(dx, dz);
+    if (len < 1e-6) return null;
+    const nx = dx / len;
+    const nz = dz / len;
+    const sr = match.striker ? match.striker.r : STRIKER_RADIUS;
+
+    const first = raycastFirst(match, sx, sz, nx, nz, sr);
+    const out = {
+      hitKind: first.hitKind,
+      hitPieceKind: first.hitPieceKind || null,
+      hitX: first.hitX,
+      hitZ: first.hitZ,
+      targetX: first.targetX,
+      targetZ: first.targetZ,
+      deflectDx: first.deflectDx,
+      deflectDz: first.deflectDz
+    };
+
+    if (withBank && first.hitKind === 'wall') {
+      const rx = Math.abs(first.hitX) >= first.lim - 0.03 ? -nx : nx;
+      const rz = Math.abs(first.hitZ) >= first.lim - 0.03 ? -nz : nz;
+      const second = raycastFirst(match, first.hitX + rx * 0.03, first.hitZ + rz * 0.03, rx, rz, sr);
+      out.bankHitKind = second.hitKind;
+      out.bankHitX = second.hitX;
+      out.bankHitZ = second.hitZ;
+      out.bankTargetX = second.targetX;
+      out.bankTargetZ = second.targetZ;
+      out.bankDeflectDx = second.deflectDx;
+      out.bankDeflectDz = second.deflectDz;
+    }
+
+    return out;
   }
 
   function isLineClear(match, ax, az, bx, bz, clearance, ignoreA, ignoreB) {
@@ -1125,8 +1166,8 @@
       maxShots: 5,
       setup: [
         { kind: 'white', x: 3.1, z: -2.6 },
-        { kind: 'black', x: 2.0, z: -0.3 },
-        { kind: 'black', x: 2.55, z: -0.55 }
+        { kind: 'black', x: 1.95, z: -0.25 },
+        { kind: 'black', x: 2.60, z: -0.55 }
       ]
     },
     {
@@ -1138,9 +1179,9 @@
       par: 3,
       maxShots: 6,
       setup: [
-        { kind: 'white', x: 2.4, z: -2.2 },
-        { kind: 'white', x: 2.95, z: -2.2 },
-        { kind: 'white', x: 2.68, z: -2.7 }
+        { kind: 'white', x: 2.25, z: -2.15 },
+        { kind: 'white', x: 2.92, z: -2.15 },
+        { kind: 'white', x: 2.585, z: -2.74 }
       ]
     },
     {

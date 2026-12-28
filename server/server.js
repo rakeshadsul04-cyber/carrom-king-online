@@ -49,6 +49,14 @@ function makeRoomCode(existing) {
   return 'CK' + Date.now().toString(36).slice(-4).toUpperCase();
 }
 
+function makeOtpCode(existingMap) {
+  for (let attempt = 0; attempt < 100; attempt++) {
+    const otp = String(crypto.randomInt(100000, 1000000));
+    if (!existingMap.has(otp)) return otp;
+  }
+  return String(100000 + (Date.now() % 900000));
+}
+
 function sanitizeProfile(msg, fallbackId) {
   const name = String((msg && msg.name) || 'Player').replace(/[^\w\s.-]/g, '').trim().slice(0, 20) || 'Player';
   const avatar = Number.isInteger(msg && msg.avatar) ? Math.max(0, Math.min(7, msg.avatar)) : 0;
@@ -69,10 +77,12 @@ function createCarromServer(options) {
   const reconnectGraceMs = typeof opts.reconnectGraceMs === 'number' ? opts.reconnectGraceMs : 30000;
   const startedAt = Date.now();
   const leaderboard = createInitialLeaderboard();
+  let adminPin = String(opts.adminPin || process.env.CARROM_ADMIN_PIN || '2468').trim();
 
-  const clients = new Map(); // ws -> clientState
-  const rooms = new Map();   // code -> room
-  const queue = [];          // array of { ws, ruleMode, arenaId, joinedAt }
+  const clients = new Map();     // ws -> clientState
+  const rooms = new Map();       // code -> room
+  const otpSessions = new Map(); // otp -> { otp, code, ruleMode, arenaId, prize, hostPlays, allowSpectators, createdBy, createdAt, expiresAt, status, uses }
+  const queue = [];              // array of { ws, ruleMode, arenaId, joinedAt }
 
   function log() {
     if (!quiet) console.log.apply(console, arguments);
@@ -122,6 +132,55 @@ function createCarromServer(options) {
     }
   }
 
+  function refreshOtpStatus(sess) {
+    if (sess && sess.status === 'active' && Date.now() > sess.expiresAt) {
+      sess.status = 'expired';
+    }
+  }
+
+  function serializeOtp(sess) {
+    refreshOtpStatus(sess);
+    const room = rooms.get(sess.code);
+    const seatsFilled = room ? ((room.sockets[0] ? 1 : 0) + (room.sockets[1] ? 1 : 0)) : 0;
+    const playerNames = room ? room.players.filter(Boolean).map((p) => p.name) : [];
+    const matchPhase = room && room.match ? room.match.phase : (room ? 'waiting' : 'closed');
+    return {
+      otp: sess.otp,
+      code: sess.code,
+      ruleMode: sess.ruleMode,
+      arenaId: sess.arenaId,
+      prize: sess.prize,
+      hostPlays: !!sess.hostPlays,
+      allowSpectators: sess.allowSpectators !== false,
+      createdBy: sess.createdBy,
+      createdAt: sess.createdAt,
+      expiresAt: sess.expiresAt,
+      status: sess.status,
+      uses: sess.uses || 0,
+      seatsFilled,
+      playerNames,
+      matchPhase
+    };
+  }
+
+  function serializeOtpList() {
+    const items = Array.from(otpSessions.values()).map(serializeOtp);
+    items.sort((a, b) => b.createdAt - a.createdAt);
+    return items.slice(0, 30);
+  }
+
+  function broadcastAdminState() {
+    const payload = {
+      type: 'ADMIN_OTP_LIST',
+      passes: serializeOtpList(),
+      activeRooms: rooms.size,
+      onlinePlayers: clients.size
+    };
+    for (const [sock, cState] of clients.entries()) {
+      if (cState && cState.isAdmin) sendJSON(sock, payload);
+    }
+  }
+
   function roomBroadcast(room, payload, excludeWs) {
     for (let s = 0; s < 2; s++) {
       const sock = room.sockets[s];
@@ -151,6 +210,7 @@ function createCarromServer(options) {
     if (prevRole === 'spectator') {
       room.spectators.delete(ws);
       roomBroadcast(room, { type: 'SPECTATOR_COUNT', watchCount: room.spectators.size });
+      if (room.otp) broadcastAdminState();
       return;
     }
 
@@ -177,13 +237,23 @@ function createCarromServer(options) {
         recordMatchResult(room.players[winSeat], room.players[prevSeat], room.arenaId);
         roomBroadcast(room, { type: 'TURN_STATE', summary: { outcome: 'forfeit', winner: winSeat, phase: 'gameover' }, snapshot: snap });
         roomBroadcast(room, { type: 'MATCH_OVER', winner: winSeat, reason: 'disconnect', snapshot: snap });
+        if (room.otp) broadcastAdminState();
       }, reconnectGraceMs);
       room.disconnectTimers[prevSeat].unref();
     } else {
       room.sockets[prevSeat] = null;
+      if (room.otp && !room.match) {
+        room.players[prevSeat] = null;
+        room.tokens[prevSeat] = null;
+      }
       if (!room.sockets[0] && !room.sockets[1] && room.spectators.size === 0) {
-        clearRoomTimers(room);
-        rooms.delete(room.code);
+        const otpSess = room.otp ? otpSessions.get(room.otp) : null;
+        if (otpSess) refreshOtpStatus(otpSess);
+        const keepOtpRoom = otpSess && otpSess.status === 'active' && (!room.match || room.match.phase !== 'gameover');
+        if (!keepOtpRoom) {
+          clearRoomTimers(room);
+          rooms.delete(room.code);
+        }
       } else if (room.match && room.match.phase !== 'gameover') {
         const winSeat = 1 - prevSeat;
         clearRoomTimers(room);
@@ -193,6 +263,7 @@ function createCarromServer(options) {
         recordMatchResult(room.players[winSeat], room.players[prevSeat], room.arenaId);
         roomBroadcast(room, { type: 'MATCH_OVER', winner: winSeat, reason: 'forfeit', snapshot: snap });
       }
+      if (room.otp) broadcastAdminState();
     }
   }
 
@@ -213,6 +284,8 @@ function createCarromServer(options) {
       sendJSON(sock, {
         type: 'MATCH_START',
         code: room.code,
+        otp: room.otp || null,
+        prize: room.prize || 2000,
         role: 'player',
         seat: s,
         reconnectToken: room.tokens[s],
@@ -227,6 +300,8 @@ function createCarromServer(options) {
       sendJSON(sp, {
         type: 'MATCH_START',
         code: room.code,
+        otp: room.otp || null,
+        prize: room.prize || 2000,
         role: 'spectator',
         seat: -1,
         ruleMode: room.ruleMode,
@@ -236,19 +311,25 @@ function createCarromServer(options) {
         watchCount: room.spectators.size
       });
     }
+    if (room.otp) broadcastAdminState();
   }
 
-  function createRoom(ruleMode, arenaId, hostWs, hostProfile) {
+  function createRoom(ruleMode, arenaId, hostWs, hostProfile, extra) {
+    const optsExtra = extra || {};
     const code = makeRoomCode(rooms);
-    const token0 = crypto.randomBytes(16).toString('hex');
     const validRule = (ruleMode === 'freestyle' || ruleMode === 'disc') ? ruleMode : 'classic';
     const validArena = Engine.getArena(arenaId).id;
+    const seatHost = !!(hostWs && optsExtra.hostPlays !== false);
+    const token0 = seatHost ? crypto.randomBytes(16).toString('hex') : null;
     const room = {
       code,
+      otp: optsExtra.otp || null,
+      prize: Number.isFinite(optsExtra.prize) ? optsExtra.prize : 2000,
+      allowSpectators: optsExtra.allowSpectators !== false,
       ruleMode: validRule,
       arenaId: validArena,
-      sockets: [hostWs, null],
-      players: [hostProfile, null],
+      sockets: [seatHost ? hostWs : null, null],
+      players: [seatHost ? hostProfile : null, null],
       tokens: [token0, null],
       disconnected: [false, false],
       disconnectTimers: [null, null],
@@ -259,10 +340,12 @@ function createCarromServer(options) {
       createdAt: Date.now()
     };
     rooms.set(code, room);
-    const st = clients.get(hostWs);
-    st.roomCode = code;
-    st.seat = 0;
-    st.role = 'player';
+    if (seatHost) {
+      const st = clients.get(hostWs);
+      st.roomCode = code;
+      st.seat = 0;
+      st.role = 'player';
+    }
     return room;
   }
 
@@ -381,6 +464,8 @@ function createCarromServer(options) {
           sendJSON(ws, {
             type: 'MATCH_START',
             code: room.code,
+            otp: room.otp || null,
+            prize: room.prize || 2000,
             role: 'spectator',
             seat: -1,
             ruleMode: room.ruleMode,
@@ -390,6 +475,7 @@ function createCarromServer(options) {
             watchCount: room.spectators.size
           });
           roomBroadcast(room, { type: 'SPECTATOR_COUNT', watchCount: room.spectators.size });
+          if (room.otp) broadcastAdminState();
         }
         break;
       }
@@ -535,6 +621,8 @@ function createCarromServer(options) {
           type: 'MATCH_RESTORED',
           seat,
           code: room.code,
+          otp: room.otp || null,
+          prize: room.prize || 2000,
           ruleMode: room.ruleMode,
           arenaId: room.arenaId,
           players: room.players,
@@ -567,12 +655,228 @@ function createCarromServer(options) {
         const snap = room.match.getFullSnapshot();
         recordMatchResult(room.players[winSeat], room.players[st.seat], room.arenaId);
         roomBroadcast(room, { type: 'MATCH_OVER', winner: winSeat, reason: 'forfeit', snapshot: snap });
+        if (room.otp) broadcastAdminState();
         break;
       }
 
       case 'ROOM_LEAVE': {
         removeFromQueue(ws);
         leaveCurrentRoom(ws, false);
+        break;
+      }
+
+      case 'ADMIN_AUTH': {
+        if (st.failedAdminAttempts >= 10) {
+          sendJSON(ws, { type: 'ERROR', code: 'TOO_MANY_ATTEMPTS', message: 'Too many failed PIN attempts. Reconnect to try again.' });
+          return;
+        }
+        const pin = String(msg.pin || '').trim();
+        if (pin !== adminPin) {
+          st.failedAdminAttempts += 1;
+          sendJSON(ws, { type: 'ERROR', code: 'INVALID_PIN', message: 'Invalid Admin PIN' });
+          return;
+        }
+        st.isAdmin = true;
+        st.failedAdminAttempts = 0;
+        sendJSON(ws, {
+          type: 'ADMIN_AUTH_OK',
+          passes: serializeOtpList(),
+          activeRooms: rooms.size,
+          onlinePlayers: clients.size
+        });
+        break;
+      }
+
+      case 'ADMIN_SET_PIN': {
+        if (!st.isAdmin) {
+          sendJSON(ws, { type: 'ERROR', code: 'ADMIN_REQUIRED', message: 'Admin authentication required' });
+          return;
+        }
+        const newPin = String(msg.newPin || '').trim();
+        if (newPin.length < 4 || newPin.length > 12) {
+          sendJSON(ws, { type: 'ERROR', code: 'INVALID_PIN', message: 'PIN must be 4 to 12 characters' });
+          return;
+        }
+        adminPin = newPin;
+        sendJSON(ws, { type: 'ADMIN_PIN_UPDATED', message: 'Admin PIN updated for this session' });
+        break;
+      }
+
+      case 'ADMIN_LIST_OTPS': {
+        if (!st.isAdmin) {
+          sendJSON(ws, { type: 'ERROR', code: 'ADMIN_REQUIRED', message: 'Admin authentication required' });
+          return;
+        }
+        sendJSON(ws, {
+          type: 'ADMIN_OTP_LIST',
+          passes: serializeOtpList(),
+          activeRooms: rooms.size,
+          onlinePlayers: clients.size
+        });
+        break;
+      }
+
+      case 'ADMIN_CREATE_OTP': {
+        if (!st.isAdmin) {
+          sendJSON(ws, { type: 'ERROR', code: 'ADMIN_REQUIRED', message: 'Admin authentication required' });
+          return;
+        }
+        const rawPrize = Number(msg.prize);
+        const prize = Number.isFinite(rawPrize) ? Math.max(500, Math.min(100000, Math.round(rawPrize))) : 2000;
+        const rawExp = Number(msg.expiresMin);
+        const expiresMin = Number.isFinite(rawExp) ? Math.max(5, Math.min(240, Math.round(rawExp))) : 30;
+        const hostPlays = !!msg.hostPlays;
+        const allowSpectators = msg.allowSpectators !== false;
+        if (hostPlays) {
+          removeFromQueue(ws);
+          leaveCurrentRoom(ws, false);
+        }
+        const otp = makeOtpCode(otpSessions);
+        const room = createRoom(
+          msg.ruleMode,
+          msg.arenaId,
+          hostPlays ? ws : null,
+          hostPlays ? st.profile : null,
+          { otp, prize, allowSpectators, hostPlays }
+        );
+        const sess = {
+          otp,
+          code: room.code,
+          ruleMode: room.ruleMode,
+          arenaId: room.arenaId,
+          prize: room.prize,
+          hostPlays,
+          allowSpectators,
+          createdBy: st.profile.name,
+          createdAt: Date.now(),
+          expiresAt: Date.now() + expiresMin * 60 * 1000,
+          status: 'active',
+          uses: hostPlays ? 1 : 0
+        };
+        otpSessions.set(otp, sess);
+        sendJSON(ws, {
+          type: 'ADMIN_OTP_CREATED',
+          pass: serializeOtp(sess),
+          reconnectToken: hostPlays ? room.tokens[0] : null,
+          passes: serializeOtpList()
+        });
+        broadcastAdminState();
+        break;
+      }
+
+      case 'ADMIN_REVOKE_OTP': {
+        if (!st.isAdmin) {
+          sendJSON(ws, { type: 'ERROR', code: 'ADMIN_REQUIRED', message: 'Admin authentication required' });
+          return;
+        }
+        const otp = String(msg.otp || '').replace(/\D/g, '').slice(0, 6);
+        const sess = otpSessions.get(otp);
+        if (!sess) {
+          sendJSON(ws, { type: 'ERROR', code: 'OTP_NOT_FOUND', message: `OTP ${otp} not found` });
+          return;
+        }
+        sess.status = 'revoked';
+        const room = rooms.get(sess.code);
+        if (room && !room.match && !room.sockets[0] && !room.sockets[1] && room.spectators.size === 0) {
+          clearRoomTimers(room);
+          rooms.delete(room.code);
+        }
+        sendJSON(ws, { type: 'ADMIN_OTP_REVOKED', otp, passes: serializeOtpList() });
+        broadcastAdminState();
+        break;
+      }
+
+      case 'OTP_JOIN': {
+        const otp = String(msg.otp || '').replace(/\D/g, '').slice(0, 6);
+        const sess = otpSessions.get(otp);
+        if (!sess) {
+          sendJSON(ws, { type: 'ERROR', code: 'OTP_INVALID', message: 'Invalid 6-digit Game OTP' });
+          return;
+        }
+        refreshOtpStatus(sess);
+        if (sess.status === 'revoked') {
+          sendJSON(ws, { type: 'ERROR', code: 'OTP_REVOKED', message: 'This Game OTP was revoked by Admin' });
+          return;
+        }
+        if (sess.status === 'expired') {
+          sendJSON(ws, { type: 'ERROR', code: 'OTP_EXPIRED', message: 'This Game OTP has expired' });
+          return;
+        }
+        const room = rooms.get(sess.code);
+        if (!room) {
+          sendJSON(ws, { type: 'ERROR', code: 'OTP_CLOSED', message: 'Room for this OTP has closed' });
+          return;
+        }
+        if (room.sockets[0] === ws || room.sockets[1] === ws) {
+          sendJSON(ws, {
+            type: 'OTP_WAITING',
+            otp: sess.otp,
+            code: room.code,
+            seat: st.seat,
+            ruleMode: room.ruleMode,
+            arenaId: room.arenaId,
+            prize: room.prize,
+            expiresAt: sess.expiresAt
+          });
+          return;
+        }
+        removeFromQueue(ws);
+        leaveCurrentRoom(ws, false);
+
+        if (!room.match && !room.sockets[0]) {
+          room.sockets[0] = ws;
+          room.players[0] = st.profile;
+          room.tokens[0] = crypto.randomBytes(16).toString('hex');
+          st.roomCode = room.code;
+          st.seat = 0;
+          st.role = 'player';
+          sess.uses += 1;
+          sendJSON(ws, {
+            type: 'OTP_WAITING',
+            otp: sess.otp,
+            code: room.code,
+            seat: 0,
+            reconnectToken: room.tokens[0],
+            ruleMode: room.ruleMode,
+            arenaId: room.arenaId,
+            prize: room.prize,
+            expiresAt: sess.expiresAt
+          });
+          broadcastAdminState();
+        } else if (!room.match && !room.sockets[1]) {
+          room.sockets[1] = ws;
+          room.players[1] = st.profile;
+          room.tokens[1] = crypto.randomBytes(16).toString('hex');
+          st.roomCode = room.code;
+          st.seat = 1;
+          st.role = 'player';
+          sess.uses += 1;
+          startMatchInRoom(room);
+          broadcastAdminState();
+        } else if (sess.allowSpectators) {
+          room.spectators.add(ws);
+          st.roomCode = room.code;
+          st.seat = -1;
+          st.role = 'spectator';
+          sess.uses += 1;
+          sendJSON(ws, {
+            type: 'MATCH_START',
+            code: room.code,
+            otp: room.otp || null,
+            prize: room.prize || 2000,
+            role: 'spectator',
+            seat: -1,
+            ruleMode: room.ruleMode,
+            arenaId: room.arenaId,
+            players: room.players,
+            snapshot: room.match ? room.match.getFullSnapshot() : null,
+            watchCount: room.spectators.size
+          });
+          roomBroadcast(room, { type: 'SPECTATOR_COUNT', watchCount: room.spectators.size });
+          broadcastAdminState();
+        } else {
+          sendJSON(ws, { type: 'ERROR', code: 'OTP_FULL', message: 'This OTP match is full (spectators disabled)' });
+        }
         break;
       }
 
@@ -623,13 +927,52 @@ function createCarromServer(options) {
     const reqPath = decodeURIComponent(reqUrl.pathname);
 
     if (reqPath === '/api/health') {
+      const activeOtps = Array.from(otpSessions.values()).filter((s) => {
+        refreshOtpStatus(s);
+        return s.status === 'active';
+      }).length;
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify({
         ok: true,
         uptimeSec: Math.floor((Date.now() - startedAt) / 1000),
         activeRooms: rooms.size,
         onlinePlayers: clients.size,
-        queueSize: queue.length
+        queueSize: queue.length,
+        activeOtps
+      }));
+      return;
+    }
+
+    if (reqPath === '/api/otp/validate') {
+      const otp = String(reqUrl.searchParams.get('otp') || '').replace(/\D/g, '').slice(0, 6);
+      const sess = otpSessions.get(otp);
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache' });
+      if (!sess) {
+        res.end(JSON.stringify({ ok: true, valid: false, reason: 'invalid' }));
+        return;
+      }
+      refreshOtpStatus(sess);
+      if (sess.status !== 'active') {
+        res.end(JSON.stringify({ ok: true, valid: false, reason: sess.status }));
+        return;
+      }
+      const room = rooms.get(sess.code);
+      if (!room) {
+        res.end(JSON.stringify({ ok: true, valid: false, reason: 'closed' }));
+        return;
+      }
+      const seatsFilled = (room.sockets[0] ? 1 : 0) + (room.sockets[1] ? 1 : 0);
+      res.end(JSON.stringify({
+        ok: true,
+        valid: true,
+        otp: sess.otp,
+        code: sess.code,
+        ruleMode: sess.ruleMode,
+        arenaId: sess.arenaId,
+        prize: sess.prize,
+        seatsFilled,
+        allowSpectators: sess.allowSpectators !== false,
+        expiresAt: sess.expiresAt
       }));
       return;
     }
@@ -641,7 +984,7 @@ function createCarromServer(options) {
     }
 
     if (reqPath === '/download/carrom-king.apk') {
-      const apkPath = path.resolve(__dirname, '../dist/carrom-king-v1.0.apk');
+      const apkPath = path.resolve(__dirname, '../dist/carrom-king-v1.1.apk');
       fs.stat(apkPath, (err, stat) => {
         if (err || !stat.isFile()) {
           res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -650,7 +993,7 @@ function createCarromServer(options) {
         }
         res.writeHead(200, {
           'Content-Type': 'application/vnd.android.package-archive',
-          'Content-Disposition': 'attachment; filename="carrom-king-v1.0.apk"',
+          'Content-Disposition': 'attachment; filename="carrom-king-v1.1.apk"',
           'Content-Length': stat.size,
           'Cache-Control': 'no-cache'
         });
@@ -679,7 +1022,9 @@ function createCarromServer(options) {
       profile: { id: clientId, name: 'Player', avatar: 0, lvl: 1, strikerSkin: 'filigree' },
       roomCode: null,
       seat: -1,
-      role: null
+      role: null,
+      isAdmin: false,
+      failedAdminAttempts: 0
     });
 
     ws.on('message', (data, isBinary) => {
@@ -698,6 +1043,7 @@ function createCarromServer(options) {
       clearRoomTimers(room);
     }
     rooms.clear();
+    otpSessions.clear();
     queue.length = 0;
     wsServer.closeAll();
     return new Promise((resolve) => {
@@ -706,7 +1052,7 @@ function createCarromServer(options) {
     });
   }
 
-  return { httpServer, wsServer, rooms, close, log };
+  return { httpServer, wsServer, rooms, otpSessions, close, log };
 }
 
 if (require.main === module) {

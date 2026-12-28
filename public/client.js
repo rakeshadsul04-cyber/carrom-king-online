@@ -1,21 +1,36 @@
 /* =========================================================
-   Carrom King Online — Handcrafted Canvas Client & Netcode
-   Supports: vs AI (3 difficulties), Pass & Play 2P,
-   Online Quick Match, Private Rooms, Spectators & Chat.
+   Carrom King 3D — Royal 3D Perspective Client & Share Suite
+   Features: True 3D pinhole perspective & 2D toggle, chunky
+   3D extruded coins, solid-gold filigree striker, Power Shot,
+   Bank-Shot reflection preview, Undo, Trails, Streaks,
+   Royal Cup Tournament, 5 Trick Shots, LAN/Online MP &
+   Friend-Sharing Suite (QR Code, WhatsApp, Score Card PNG).
    ========================================================= */
 (function () {
   'use strict';
 
   const Engine = window.CarromEngine;
   const AudioFX = window.CarromAudio;
+  const QR = window.CarromQR;
 
-  // Board canvas geometry in virtual square pixels (scaled by DPR)
+  const APK_RELEASE_URL = 'https://github.com/rakeshadsul04-cyber/carrom-king-online/raw/v1.1.0/releases/carrom-king-v1.1.apk';
+
   const CANVAS_SIZE = 900;
-  const FRAME_PX = 68;
-  const PLAY_PX = CANVAS_SIZE - FRAME_PX * 2;
-  const WORLD_SPAN = Engine.BOARD_HALF * 2;
-  const PX_PER_UNIT = PLAY_PX / WORLD_SPAN;
   const HALF_CANVAS = CANVAS_SIZE / 2;
+  const PLAY_PX_2D = CANVAS_SIZE - 136;
+  const PX_PER_UNIT_2D = PLAY_PX_2D / (Engine.BOARD_HALF * 2);
+
+  // Tuned 3D pinhole camera (fits outer ±5.75 rosewood frame cleanly inside 900×900)
+  const CAM_Y = 14.5;
+  const CAM_Z = 9.2;
+  const LOOK_Z = -0.30;
+  const FOV_SCALE = 1005;
+  const CENTER_Y_3D = 458;
+
+  const FLen = Math.hypot(CAM_Y, CAM_Z - LOOK_Z);
+  const CAM_F = { x: 0, y: -CAM_Y / FLen, z: -(CAM_Z - LOOK_Z) / FLen };
+  const CAM_R = { x: 1, y: 0, z: 0 };
+  const CAM_U = { x: 0, y: -CAM_F.z, z: CAM_F.y };
 
   const STORAGE_PREFS = 'carrom_king_prefs_v1';
   const STORAGE_PROGRESS = 'carrom_king_progress_v1';
@@ -29,14 +44,12 @@
     } catch (_) {}
   }
 
-  // DOM helpers
   const $ = (id) => document.getElementById(id);
   const canvas = $('boardCanvas');
   const ctx = canvas.getContext('2d');
   const boardWrap = $('boardWrap');
   const strikerSlider = $('strikerSlider');
 
-  // Offscreen cached board surface
   let boardCache = null;
   let boardCacheKey = '';
 
@@ -47,7 +60,9 @@
     arenaId: 'mumbai',
     aiDiff: 'pro',
     strikerSkin: 'filigree',
-    lanServerUrl: ''
+    lanServerUrl: '',
+    view3D: true,
+    bankAim: true
   };
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_PREFS) || '{}');
@@ -55,23 +70,20 @@
       prefs = Object.assign(prefs, saved);
     }
   } catch (_) {}
+  if (typeof prefs.view3D !== 'boolean') prefs.view3D = true;
+  if (typeof prefs.bankAim !== 'boolean') prefs.bankAim = true;
 
   function savePrefs() {
     try { localStorage.setItem(STORAGE_PREFS, JSON.stringify(prefs)); } catch (_) {}
   }
 
-  // Persisted solo progress (cups won, best trick-shot stars, matches won)
-  let progress = {
-    cupsWon: 0,
-    matchesWon: 0,
-    challengeStars: {}
-  };
+  let progress = { cupsWon: 0, matchesWon: 0, challengeStars: {} };
   try {
-    const savedProg = JSON.parse(localStorage.getItem(STORAGE_PROGRESS) || '{}');
-    if (savedProg && typeof savedProg === 'object') {
-      progress.cupsWon = Number(savedProg.cupsWon) || 0;
-      progress.matchesWon = Number(savedProg.matchesWon) || 0;
-      progress.challengeStars = (savedProg.challengeStars && typeof savedProg.challengeStars === 'object') ? savedProg.challengeStars : {};
+    const sp = JSON.parse(localStorage.getItem(STORAGE_PROGRESS) || '{}');
+    if (sp && typeof sp === 'object') {
+      progress.cupsWon = Number(sp.cupsWon) || 0;
+      progress.matchesWon = Number(sp.matchesWon) || 0;
+      progress.challengeStars = (sp.challengeStars && typeof sp.challengeStars === 'object') ? sp.challengeStars : {};
     }
   } catch (_) {}
 
@@ -81,32 +93,45 @@
 
   function getTotalChallengeStars() {
     let sum = 0;
-    (Engine.TRICK_SHOTS || []).forEach((c) => {
-      sum += Number(progress.challengeStars[c.id]) || 0;
-    });
+    (Engine.TRICK_SHOTS || []).forEach((c) => { sum += Number(progress.challengeStars[c.id]) || 0; });
     return sum;
   }
 
   // Runtime state
-  let mode = 'ai'; // 'ai' | 'local' | 'online' | 'spectator' | 'challenge'
+  let mode = 'ai';
   let tournamentActive = false;
-  let tournamentRound = 0; // 1..3 when tournamentActive
+  let tournamentRound = 0;
   let activeChallengeId = null;
-  let match = new Engine.CarromMatch({
-    ruleMode: prefs.ruleMode,
-    arenaId: prefs.arenaId,
-    x2Pocket: 1
-  });
+  let match = new Engine.CarromMatch({ ruleMode: prefs.ruleMode, arenaId: prefs.arenaId, x2Pocket: 1 });
   let players = [
-    { name: prefs.name || 'You', strikerSkin: prefs.strikerSkin, avatar: 0 },
+    { name: prefs.name || 'Champion', strikerSkin: prefs.strikerSkin, avatar: 0 },
     { name: 'AI Pro', strikerSkin: 'obsidian', avatar: 1 }
   ];
-  let mySeat = 0; // 0 or 1 in online; -1 in spectator
+  let mySeat = 0;
   let flipView = false;
   let roomCode = null;
+  let activeOtp = null;
+  let activePrize = 2000;
   let reconnectToken = null;
   let watchCount = 0;
   let rttMs = null;
+
+  // Gameplay v1.1 states
+  let powerCharges = 1;
+  let powerArmed = false;
+  let undoStack = null; // pre-shot snapshot in solo offline modes
+  let turnTimerSec = 30;
+  let turnTimerAcc = 0;
+  let lockedAim = null; // { dx, dz, power }
+  let activeShareTab = 'apk'; // 'apk' | 'room'
+  let pendingDeepJoin = null;
+  let pendingDeepOtp = null;
+
+  // Admin OTP Multiplayer state
+  let isAdminAuthed = false;
+  let adminHostPlays = false;
+  let adminPasses = [];
+  let selectedAdminPass = null;
 
   // WebSocket state
   let ws = null;
@@ -121,48 +146,80 @@
   let aimDz = -1;
   let aimPower = 0;
   let pointerId = null;
-  let remoteAim = null; // { seat, dx, dz, power, aiming }
+  let remoteAim = null;
   let aiTimer = null;
   let aiSlideAnim = null;
 
-  // Visual FX
+  // FX
   const particles = [];
   const dropAnims = [];
   const floatTexts = [];
+  const trails = new Map(); // piece.id -> [{ x, z, y, isBoost }]
   let shakeTime = 0;
   let shakeMag = 0;
   let lastFrameTime = performance.now();
   let accumulator = 0;
   let toastTimer = null;
+  let speechTimer = null;
   let lastSlideSend = 0;
   let lastAimSend = 0;
+  let shotWasBoost = false;
 
-  // Coordinate conversions (world <-> canvas virtual pixels)
-  function wToC(wx, wz) {
+  // ---------- 3D / 2D Projection & Exact Inverse Picking ----------
+  function projectWorld(wx, wy, wz) {
     const sx = flipView ? -wx : wx;
     const sz = flipView ? -wz : wz;
+    if (!prefs.view3D) {
+      return {
+        x: HALF_CANVAS + sx * PX_PER_UNIT_2D,
+        y: HALF_CANVAS + sz * PX_PER_UNIT_2D - wy * PX_PER_UNIT_2D * 0.25,
+        scale: PX_PER_UNIT_2D,
+        depth: 10
+      };
+    }
+    const dx = sx;
+    const dy = wy - CAM_Y;
+    const dz = sz - CAM_Z;
+    const cx = dx * CAM_R.x + dy * CAM_R.y + dz * CAM_R.z;
+    const cy = dx * CAM_U.x + dy * CAM_U.y + dz * CAM_U.z;
+    const cz = dx * CAM_F.x + dy * CAM_F.y + dz * CAM_F.z;
+    const safeZ = Math.max(0.5, cz);
+    const k = FOV_SCALE / safeZ;
     return {
-      x: HALF_CANVAS + sx * PX_PER_UNIT,
-      y: HALF_CANVAS + sz * PX_PER_UNIT
+      x: HALF_CANVAS + cx * k,
+      y: CENTER_Y_3D - cy * k,
+      scale: k,
+      depth: safeZ
     };
   }
 
-  function cToW(cx, cy) {
-    const lx = (cx - HALF_CANVAS) / PX_PER_UNIT;
-    const lz = (cy - HALF_CANVAS) / PX_PER_UNIT;
-    return {
-      x: flipView ? -lx : lx,
-      z: flipView ? -lz : lz
-    };
+  function wToC(wx, wz) {
+    return projectWorld(wx, 0, wz);
+  }
+
+  function cToW(sx, sy) {
+    if (!prefs.view3D) {
+      const lx = (sx - HALF_CANVAS) / PX_PER_UNIT_2D;
+      const lz = (sy - HALF_CANVAS) / PX_PER_UNIT_2D;
+      return { x: flipView ? -lx : lx, z: flipView ? -lz : lz };
+    }
+    const nx = (sx - HALF_CANVAS) / FOV_SCALE;
+    const ny = (CENTER_Y_3D - sy) / FOV_SCALE;
+    const dirX = CAM_R.x * nx + CAM_U.x * ny + CAM_F.x;
+    const dirY = CAM_R.y * nx + CAM_U.y * ny + CAM_F.y;
+    const dirZ = CAM_R.z * nx + CAM_U.z * ny + CAM_F.z;
+    if (Math.abs(dirY) < 1e-4) return { x: 0, z: 0 };
+    const t = -CAM_Y / dirY;
+    const lx = dirX * t;
+    const lz = CAM_Z + dirZ * t;
+    return { x: flipView ? -lx : lx, z: flipView ? -lz : lz };
   }
 
   function pointerToCanvas(ev) {
     const rect = canvas.getBoundingClientRect();
-    const scaleX = CANVAS_SIZE / Math.max(1, rect.width);
-    const scaleY = CANVAS_SIZE / Math.max(1, rect.height);
     return {
-      x: (ev.clientX - rect.left) * scaleX,
-      y: (ev.clientY - rect.top) * scaleY
+      x: (ev.clientX - rect.left) * (CANVAS_SIZE / Math.max(1, rect.width)),
+      y: (ev.clientY - rect.top) * (CANVAS_SIZE / Math.max(1, rect.height))
     };
   }
 
@@ -171,19 +228,54 @@
     if (mode === 'spectator') return false;
     if (mode === 'online') return match.turn === mySeat;
     if (mode === 'ai' || mode === 'challenge') return match.turn === 0;
-    return true; // local 2P
+    return true;
   }
 
-  // Deterministic pseudo-random helper for woodgrain texture
   function hashNoise(n) {
     const s = Math.sin(n * 127.1 + 311.7) * 43758.5453123;
     return s - Math.floor(s);
   }
 
-  // ---------- Handcrafted Board Cache Renderer ----------
+  function polyPath(g, pts) {
+    if (!pts.length) return;
+    g.beginPath();
+    g.moveTo(pts[0].x, pts[0].y);
+    for (let i = 1; i < pts.length; i++) g.lineTo(pts[i].x, pts[i].y);
+    g.closePath();
+  }
+
+  function strokeWorldLine(g, x0, z0, x1, z1, steps, y) {
+    const n = steps || 1;
+    const yy = y || 0;
+    g.beginPath();
+    for (let i = 0; i <= n; i++) {
+      const f = i / n;
+      const p = projectWorld(x0 + (x1 - x0) * f, yy, z0 + (z1 - z0) * f);
+      if (i === 0) g.moveTo(p.x, p.y);
+      else g.lineTo(p.x, p.y);
+    }
+    g.stroke();
+  }
+
+  function worldCirclePath(g, cx, cz, r, segs, y, startAng, endAng) {
+    const n = segs || 36;
+    const yy = y || 0;
+    const a0 = startAng !== undefined ? startAng : 0;
+    const a1 = endAng !== undefined ? endAng : Math.PI * 2;
+    g.beginPath();
+    for (let i = 0; i <= n; i++) {
+      const a = a0 + (a1 - a0) * (i / n);
+      const p = projectWorld(cx + Math.cos(a) * r, yy, cz + Math.sin(a) * r);
+      if (i === 0) g.moveTo(p.x, p.y);
+      else g.lineTo(p.x, p.y);
+    }
+    if (startAng === undefined) g.closePath();
+  }
+
+  // ---------- 3D Handcrafted Board Surface Cache ----------
   function ensureBoardCache() {
     const arena = Engine.getArena(match.arenaId);
-    const key = `${arena.id}:${match.x2Pocket}:${flipView ? 1 : 0}`;
+    const key = `${arena.id}:${match.x2Pocket}:${flipView ? 1 : 0}:${prefs.view3D ? '3d' : '2d'}`;
     if (boardCache && boardCacheKey === key) return boardCache;
 
     boardCacheKey = key;
@@ -195,669 +287,761 @@
     const g = boardCache.getContext('2d');
     g.clearRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
 
-    // 1) Outer rosewood / teak mitered frame
-    const frameR = 30;
-    g.save();
-    roundRectPath(g, 0, 0, CANVAS_SIZE, CANVAS_SIZE, frameR);
-    g.clip();
+    const H = Engine.BOARD_HALF;
+    const FW = 0.78;
+    const O = H + FW;
+    const railH = prefs.view3D ? 0.56 : 0;
+    const skirtH = prefs.view3D ? -0.65 : 0;
 
-    const fGrad = g.createLinearGradient(0, 0, CANVAS_SIZE, CANVAS_SIZE);
-    fGrad.addColorStop(0, arena.frameMid);
-    fGrad.addColorStop(0.5, arena.frameOuter);
-    fGrad.addColorStop(1, arena.frameInner);
-    g.fillStyle = fGrad;
-    g.fillRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
-
-    // Frame subtle woodgrain lines on all 4 rails
-    g.save();
-    g.globalAlpha = 0.12;
-    g.strokeStyle = '#0e0704';
-    for (let i = 0; i < 65; i++) {
-      const y = (i / 65) * CANVAS_SIZE;
-      g.lineWidth = 1 + hashNoise(i) * 1.4;
-      g.beginPath();
-      g.moveTo(0, y);
-      g.bezierCurveTo(
-        CANVAS_SIZE * 0.33, y + (hashNoise(i + 11) - 0.5) * 16,
-        CANVAS_SIZE * 0.66, y + (hashNoise(i + 23) - 0.5) * 16,
-        CANVAS_SIZE, y
-      );
-      g.stroke();
-    }
-    g.restore();
-
-    // Miter seams at 4 corners
-    g.strokeStyle = 'rgba(0,0,0,0.45)';
-    g.lineWidth = 2;
-    g.beginPath();
-    g.moveTo(0, 0); g.lineTo(FRAME_PX, FRAME_PX);
-    g.moveTo(CANVAS_SIZE, 0); g.lineTo(CANVAS_SIZE - FRAME_PX, FRAME_PX);
-    g.moveTo(CANVAS_SIZE, CANVAS_SIZE); g.lineTo(CANVAS_SIZE - FRAME_PX, CANVAS_SIZE - FRAME_PX);
-    g.moveTo(0, CANVAS_SIZE); g.lineTo(FRAME_PX, CANVAS_SIZE - FRAME_PX);
-    g.stroke();
-
-    // Frame inner bevel highlight & outer rim polish
-    g.strokeStyle = 'rgba(255, 224, 166, 0.22)';
-    g.lineWidth = 3;
-    roundRectPath(g, 3, 3, CANVAS_SIZE - 6, CANVAS_SIZE - 6, frameR - 2);
-    g.stroke();
-
-    // Brass inlaid corner L-brackets
-    const bLen = 84;
-    const bW = 10;
-    const bOff = 12;
-    g.fillStyle = arena.brassColor;
-    g.strokeStyle = 'rgba(55, 32, 8, 0.55)';
-    g.lineWidth = 1.5;
-    const drawBracket = (rot) => {
+    // 1) Outer table base drop shadow (in 3D mode)
+    if (prefs.view3D) {
       g.save();
-      g.translate(HALF_CANVAS, HALF_CANVAS);
-      g.rotate(rot);
-      g.translate(-HALF_CANVAS, -HALF_CANVAS);
-      g.beginPath();
-      g.moveTo(bOff, bOff + bLen);
-      g.lineTo(bOff, bOff + 8);
-      g.quadraticCurveTo(bOff, bOff, bOff + 8, bOff);
-      g.lineTo(bOff + bLen, bOff);
-      g.lineTo(bOff + bLen, bOff + bW);
-      g.lineTo(bOff + bW + 4, bOff + bW);
-      g.quadraticCurveTo(bOff + bW, bOff + bW, bOff + bW, bOff + bW + 4);
-      g.lineTo(bOff + bW, bOff + bLen);
-      g.closePath();
-      const bg = g.createLinearGradient(bOff, bOff, bOff + bLen, bOff + bLen);
-      bg.addColorStop(0, '#fff0c2');
-      bg.addColorStop(0.5, arena.brassColor);
-      bg.addColorStop(1, '#8c6420');
-      g.fillStyle = bg;
-      g.fill();
-      g.stroke();
-      // Small brass rivets
-      g.fillStyle = '#5c3c12';
-      g.beginPath();
-      g.arc(bOff + 28, bOff + bW / 2, 2.2, 0, Math.PI * 2);
-      g.arc(bOff + bW / 2, bOff + 28, 2.2, 0, Math.PI * 2);
-      g.arc(bOff + bLen - 12, bOff + bW / 2, 2.2, 0, Math.PI * 2);
-      g.arc(bOff + bW / 2, bOff + bLen - 12, 2.2, 0, Math.PI * 2);
+      const sPts = [
+        projectWorld(-O - 0.15, skirtH - 0.12, -O - 0.15),
+        projectWorld(O + 0.15, skirtH - 0.12, -O - 0.15),
+        projectWorld(O + 0.15, skirtH - 0.12, O + 0.15),
+        projectWorld(-O - 0.15, skirtH - 0.12, O + 0.15)
+      ];
+      polyPath(g, sPts);
+      g.fillStyle = 'rgba(0, 0, 0, 0.55)';
+      g.filter = 'blur(12px)';
       g.fill();
       g.restore();
-    };
-    drawBracket(0);
-    drawBracket(Math.PI * 0.5);
-    drawBracket(Math.PI);
-    drawBracket(Math.PI * 1.5);
-    g.restore();
 
-    // 2) Playfield wooden deck (clipped square)
+      // Front outer mahogany skirt wall
+      const fSkirt = [
+        projectWorld(-O, railH, O),
+        projectWorld(O, railH, O),
+        projectWorld(O, skirtH, O),
+        projectWorld(-O, skirtH, O)
+      ];
+      polyPath(g, fSkirt);
+      const sg = g.createLinearGradient(0, fSkirt[0].y, 0, fSkirt[2].y);
+      sg.addColorStop(0, arena.frameMid);
+      sg.addColorStop(0.45, arena.frameOuter);
+      sg.addColorStop(1, '#120804');
+      g.fillStyle = sg;
+      g.fill();
+    }
+
+    // 2) Playfield wooden deck quad (y = 0)
+    const deckPts = [
+      projectWorld(-H, 0, -H),
+      projectWorld(H, 0, -H),
+      projectWorld(H, 0, H),
+      projectWorld(-H, 0, H)
+    ];
     g.save();
-    roundRectPath(g, FRAME_PX, FRAME_PX, PLAY_PX, PLAY_PX, 14);
+    polyPath(g, deckPts);
     g.clip();
 
-    const deckGrad = g.createRadialGradient(
-      HALF_CANVAS, HALF_CANVAS - 40, 40,
-      HALF_CANVAS, HALF_CANVAS, PLAY_PX * 0.72
-    );
-    deckGrad.addColorStop(0, arena.deckLight);
+    const pTop = projectWorld(0, 0, -H);
+    const pBot = projectWorld(0, 0, H);
+    const deckGrad = g.createLinearGradient(pTop.x, pTop.y, pBot.x, pBot.y);
+    deckGrad.addColorStop(0, arena.deckDark);
+    deckGrad.addColorStop(0.35, arena.deckLight);
+    deckGrad.addColorStop(0.75, arena.deckLight);
     deckGrad.addColorStop(1, arena.deckDark);
     g.fillStyle = deckGrad;
-    g.fillRect(FRAME_PX, FRAME_PX, PLAY_PX, PLAY_PX);
+    g.fillRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
 
-    // Subtle birch/plywood horizontal grain texture
+    // Subtle woodgrain lines projected on deck
     g.save();
-    g.globalAlpha = 0.06;
+    g.globalAlpha = 0.065;
     g.strokeStyle = arena.frameOuter;
-    for (let i = 0; i < 120; i++) {
-      const y = FRAME_PX + (i / 120) * PLAY_PX;
-      g.lineWidth = 0.8 + hashNoise(i + 200) * 1.2;
-      g.beginPath();
-      g.moveTo(FRAME_PX, y);
-      g.bezierCurveTo(
-        FRAME_PX + PLAY_PX * 0.35, y + (hashNoise(i + 300) - 0.5) * 10,
-        FRAME_PX + PLAY_PX * 0.7, y + (hashNoise(i + 400) - 0.5) * 10,
-        FRAME_PX + PLAY_PX, y
-      );
-      g.stroke();
+    for (let i = 0; i < 68; i++) {
+      const z = -H + (i / 68) * (H * 2);
+      g.lineWidth = 0.9 + hashNoise(i) * 1.1;
+      strokeWorldLine(g, -H, z, H, z + (hashNoise(i + 17) - 0.5) * 0.14, 4, 0);
     }
     g.restore();
 
-    // Satin powder dusting in the center
-    const powderGrad = g.createRadialGradient(HALF_CANVAS, HALF_CANVAS, 12, HALF_CANVAS, HALF_CANVAS, PLAY_PX * 0.42);
-    powderGrad.addColorStop(0, 'rgba(255, 252, 244, 0.28)');
-    powderGrad.addColorStop(1, 'rgba(255, 252, 244, 0)');
-    g.fillStyle = powderGrad;
-    g.fillRect(FRAME_PX, FRAME_PX, PLAY_PX, PLAY_PX);
+    // Diagonal overhead sunlit gloss sheen (matches reference photos!)
+    g.save();
+    const sheen = g.createLinearGradient(120, 120, 780, 780);
+    sheen.addColorStop(0, 'rgba(255, 252, 240, 0.0)');
+    sheen.addColorStop(0.32, 'rgba(255, 252, 240, 0.18)');
+    sheen.addColorStop(0.45, 'rgba(255, 252, 240, 0.05)');
+    sheen.addColorStop(0.68, 'rgba(255, 252, 240, 0.14)');
+    sheen.addColorStop(1, 'rgba(255, 252, 240, 0.0)');
+    g.fillStyle = sheen;
+    g.fillRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
+    g.restore();
 
-    // 3) Traditional Carrom Markings
-    drawBoardMarkings(g, arena);
+    // Traditional Carrom Markings projected onto the 3D deck
+    drawBoardMarkingsProjected(g, arena);
 
-    // 4) Corner Pockets (+ Golden 2× Pocket marker)
+    // 4 Corner Pockets with 3D depth, woven net crosshatch & glowing x2/x1 halos
+    const x1Pocket = match.x2Pocket >= 0 ? (match.x2Pocket + 3) % 4 : -1;
     for (let pi = 0; pi < 4; pi++) {
       const pk = Engine.POCKETS[pi];
-      const pos = wToC(pk.x, pk.z);
-      const pr = Engine.POCKET_RADIUS * PX_PER_UNIT;
+      const pr = Engine.POCKET_RADIUS;
+      const isX2 = pi === match.x2Pocket;
+      const isX1 = pi === x1Pocket;
 
-      // Subtle beveled pocket lip
-      g.beginPath();
-      g.arc(pos.x, pos.y, pr + 4, 0, Math.PI * 2);
-      g.fillStyle = 'rgba(0,0,0,0.22)';
-      g.fill();
-
-      // Deep leather pocket void
-      const pg = g.createRadialGradient(pos.x - 4, pos.y - 4, 4, pos.x, pos.y, pr);
-      pg.addColorStop(0, '#040201');
-      pg.addColorStop(0.68, arena.pocketColor);
-      pg.addColorStop(1, '#3a2417');
-      g.beginPath();
-      g.arc(pos.x, pos.y, pr, 0, Math.PI * 2);
-      g.fillStyle = pg;
-      g.fill();
-
-      if (pi === match.x2Pocket) {
+      // Glowing golden halo around bonus pockets (like photo 1!)
+      if (isX2 || isX1) {
         g.save();
-        g.strokeStyle = arena.brassColor;
-        g.lineWidth = 4;
+        const pc = projectWorld(pk.x, 0, pk.z);
+        const haloR = pr * pc.scale * 1.9;
+        const hg = g.createRadialGradient(pc.x, pc.y, pr * pc.scale * 0.4, pc.x, pc.y, haloR);
+        hg.addColorStop(0, isX2 ? 'rgba(255, 215, 95, 0.65)' : 'rgba(255, 200, 110, 0.42)');
+        hg.addColorStop(1, 'rgba(255, 200, 90, 0)');
+        g.fillStyle = hg;
         g.beginPath();
-        g.arc(pos.x, pos.y, pr + 9, 0, Math.PI * 2);
+        g.arc(pc.x, pc.y, haloR, 0, Math.PI * 2);
+        g.fill();
+        g.restore();
+      }
+
+      // Recessed pocket rim & void
+      worldCirclePath(g, pk.x, pk.z, pr + 0.05, 32, 0);
+      g.fillStyle = 'rgba(20, 10, 4, 0.45)';
+      g.fill();
+
+      worldCirclePath(g, pk.x, pk.z, pr, 32, 0);
+      g.save();
+      g.clip();
+      const pcc = projectWorld(pk.x, 0, pk.z);
+      const pRadPx = pr * pcc.scale;
+      const pGrad = g.createRadialGradient(pcc.x - 4, pcc.y + 4, 2, pcc.x, pcc.y, pRadPx);
+      pGrad.addColorStop(0, '#040201');
+      pGrad.addColorStop(0.6, arena.pocketColor);
+      pGrad.addColorStop(1, '#4c2d1b');
+      g.fillStyle = pGrad;
+      g.fillRect(pcc.x - pRadPx - 8, pcc.y - pRadPx - 8, pRadPx * 2 + 16, pRadPx * 2 + 16);
+
+      // Subtle woven-net crosshatch inside corner pocket (like photo 2!)
+      g.strokeStyle = 'rgba(185, 145, 95, 0.25)';
+      g.lineWidth = 1;
+      for (let k = -4; k <= 4; k++) {
+        g.beginPath();
+        g.moveTo(pcc.x + k * 7 - 20, pcc.y - 20);
+        g.lineTo(pcc.x + k * 7 + 20, pcc.y + 20);
+        g.moveTo(pcc.x + k * 7 + 20, pcc.y - 20);
+        g.lineTo(pcc.x + k * 7 - 20, pcc.y + 20);
+        g.stroke();
+      }
+      g.restore();
+
+      if (isX2 || isX1) {
+        worldCirclePath(g, pk.x, pk.z, pr + 0.08, 32, 0);
+        g.strokeStyle = isX2 ? '#ffd972' : '#e0b868';
+        g.lineWidth = isX2 ? 3.5 : 2;
         g.stroke();
 
-        // Engraved 2× badge slightly inward toward board center
-        const dirX = Math.sign(HALF_CANVAS - pos.x);
-        const dirY = Math.sign(HALF_CANVAS - pos.y);
-        const bx = pos.x + dirX * (pr + 20);
-        const by = pos.y + dirY * (pr + 20);
-        g.fillStyle = arena.brassColor;
+        // Small glowing corner pill badge
+        const dirX = -Math.sign(pk.x);
+        const dirZ = -Math.sign(pk.z);
+        const bp = projectWorld(pk.x + dirX * 0.72, 0.02, pk.z + dirZ * 0.72);
+        g.save();
+        g.fillStyle = isX2 ? '#f5c249' : '#c99f54';
+        g.strokeStyle = '#3b2108';
+        g.lineWidth = 1.6;
         g.beginPath();
-        g.arc(bx, by, 15, 0, Math.PI * 2);
+        g.ellipse(bp.x, bp.y, 17, 11, 0, 0, Math.PI * 2);
         g.fill();
-        g.lineWidth = 1.5;
-        g.strokeStyle = '#3b240b';
         g.stroke();
-        g.fillStyle = '#291708';
-        g.font = 'bold 13px -apple-system, BlinkMacSystemFont, sans-serif';
+        g.fillStyle = '#291506';
+        g.font = 'bold 12px -apple-system, sans-serif';
         g.textAlign = 'center';
         g.textBaseline = 'middle';
-        g.fillText('2×', bx, by + 0.5);
+        g.fillText(isX2 ? 'x2' : 'x1', bp.x, bp.y + 0.5);
         g.restore();
       }
     }
 
-    // 5) Soft inner shadow from raised wooden rails
-    const sh = 18;
-    const drawShadowStrip = (x0, y0, x1, y1, rx, ry, rw, rh) => {
-      const sg = g.createLinearGradient(x0, y0, x1, y1);
-      sg.addColorStop(0, 'rgba(18, 9, 4, 0.42)');
-      sg.addColorStop(1, 'rgba(18, 9, 4, 0)');
-      g.fillStyle = sg;
-      g.fillRect(rx, ry, rw, rh);
+    // Inner deck ambient shadow from raised 3D cushions
+    const shW = 0.28;
+    const drawInnerShade = (pts, gx0, gy0, gx1, gy1) => {
+      const grad = g.createLinearGradient(gx0, gy0, gx1, gy1);
+      grad.addColorStop(0, 'rgba(18, 9, 4, 0.44)');
+      grad.addColorStop(1, 'rgba(18, 9, 4, 0)');
+      polyPath(g, pts);
+      g.fillStyle = grad;
+      g.fill();
     };
-    drawShadowStrip(FRAME_PX, FRAME_PX, FRAME_PX, FRAME_PX + sh, FRAME_PX, FRAME_PX, PLAY_PX, sh);
-    drawShadowStrip(FRAME_PX, FRAME_PX + PLAY_PX, FRAME_PX, FRAME_PX + PLAY_PX - sh, FRAME_PX, FRAME_PX + PLAY_PX - sh, PLAY_PX, sh);
-    drawShadowStrip(FRAME_PX, FRAME_PX, FRAME_PX + sh, FRAME_PX, FRAME_PX, FRAME_PX, sh, PLAY_PX);
-    drawShadowStrip(FRAME_PX + PLAY_PX, FRAME_PX, FRAME_PX + PLAY_PX - sh, FRAME_PX, FRAME_PX + PLAY_PX - sh, FRAME_PX, sh, PLAY_PX);
+    const topL = projectWorld(-H, 0, -H), topR = projectWorld(H, 0, -H);
+    const botL = projectWorld(-H, 0, H), botR = projectWorld(H, 0, H);
+    drawInnerShade([topL, topR, projectWorld(H, 0, -H + shW), projectWorld(-H, 0, -H + shW)], topL.x, topL.y, topL.x, projectWorld(0, 0, -H + shW).y);
+    drawInnerShade([topL, botL, projectWorld(-H + shW, 0, H), projectWorld(-H + shW, 0, -H)], topL.x, topL.y, projectWorld(-H + shW, 0, 0).x, topL.y);
+    drawInnerShade([topR, botR, projectWorld(H - shW, 0, H), projectWorld(H - shW, 0, -H)], topR.x, topR.y, projectWorld(H - shW, 0, 0).x, topR.y);
+    g.restore();
 
-    // Subtle crisp inner rail lip
-    g.strokeStyle = 'rgba(30, 15, 8, 0.55)';
-    g.lineWidth = 2.5;
-    roundRectPath(g, FRAME_PX + 1, FRAME_PX + 1, PLAY_PX - 2, PLAY_PX - 2, 13);
+    // 3) 3D Inner Cushion Walls (Back, Left, Right)
+    if (prefs.view3D) {
+      const drawWall = (pts, c0, c1) => {
+        polyPath(g, pts);
+        const wg = g.createLinearGradient(pts[0].x, pts[0].y, pts[2].x, pts[2].y);
+        wg.addColorStop(0, c0);
+        wg.addColorStop(1, c1);
+        g.fillStyle = wg;
+        g.fill();
+      };
+      drawWall([
+        projectWorld(-H, railH, -H), projectWorld(H, railH, -H),
+        projectWorld(H, 0, -H), projectWorld(-H, 0, -H)
+      ], arena.frameMid, '#1b0d07');
+      drawWall([
+        projectWorld(-H, railH, -H), projectWorld(-H, railH, H),
+        projectWorld(-H, 0, H), projectWorld(-H, 0, -H)
+      ], arena.frameOuter, '#180c06');
+      drawWall([
+        projectWorld(H, railH, -H), projectWorld(H, railH, H),
+        projectWorld(H, 0, H), projectWorld(H, 0, -H)
+      ], arena.frameMid, '#221008');
+    }
+
+    // 4) Top Mitered Rosewood/Teak Frame Rails (y = railH)
+    const drawRail = (pts, c0, c1) => {
+      polyPath(g, pts);
+      const rg = g.createLinearGradient(pts[0].x, pts[0].y, pts[2].x, pts[2].y);
+      rg.addColorStop(0, c0);
+      rg.addColorStop(1, c1);
+      g.fillStyle = rg;
+      g.fill();
+      g.strokeStyle = 'rgba(20, 9, 4, 0.55)';
+      g.lineWidth = 1.6;
+      g.stroke();
+    };
+    drawRail([
+      projectWorld(-O, railH, -O), projectWorld(O, railH, -O),
+      projectWorld(H, railH, -H), projectWorld(-H, railH, -H)
+    ], arena.frameMid, arena.frameOuter);
+    drawRail([
+      projectWorld(-O, railH, O), projectWorld(O, railH, O),
+      projectWorld(H, railH, H), projectWorld(-H, railH, H)
+    ], arena.frameMid, arena.frameInner);
+    drawRail([
+      projectWorld(-O, railH, -O), projectWorld(-H, railH, -H),
+      projectWorld(-H, railH, H), projectWorld(-O, railH, O)
+    ], arena.frameMid, arena.frameOuter);
+    drawRail([
+      projectWorld(O, railH, -O), projectWorld(H, railH, -H),
+      projectWorld(H, railH, H), projectWorld(O, railH, O)
+    ], arena.frameOuter, arena.frameInner);
+
+    // Subtle brass bevel trim around the inner opening of the frame
+    g.strokeStyle = 'rgba(240, 200, 118, 0.52)';
+    g.lineWidth = 2;
+    const innerTopPts = [
+      projectWorld(-H, railH, -H), projectWorld(H, railH, -H),
+      projectWorld(H, railH, H), projectWorld(-H, railH, H)
+    ];
+    polyPath(g, innerTopPts);
     g.stroke();
 
-    g.restore();
+    // Brass corner L-brackets on top face
+    const bl = 1.25;
+    const drawCornerBrass = (sx, sz) => {
+      const pts = [
+        projectWorld(sx * O, railH + 0.01, sz * O),
+        projectWorld(sx * (O - bl), railH + 0.01, sz * O),
+        projectWorld(sx * (O - bl), railH + 0.01, sz * (O - 0.16)),
+        projectWorld(sx * (O - 0.16), railH + 0.01, sz * (O - 0.16)),
+        projectWorld(sx * (O - 0.16), railH + 0.01, sz * (O - bl)),
+        projectWorld(sx * O, railH + 0.01, sz * (O - bl))
+      ];
+      polyPath(g, pts);
+      g.fillStyle = arena.brassColor;
+      g.fill();
+      g.strokeStyle = 'rgba(60, 35, 8, 0.65)';
+      g.lineWidth = 1;
+      g.stroke();
+    };
+    drawCornerBrass(-1, -1);
+    drawCornerBrass(1, -1);
+    drawCornerBrass(1, 1);
+    drawCornerBrass(-1, 1);
 
     return boardCache;
   }
 
-  function drawBoardMarkings(g, arena) {
-    g.save();
-    g.translate(HALF_CANVAS, HALF_CANVAS);
-
-    // Subtle outer border hairline
-    const outerHalf = PLAY_PX * 0.46;
-    g.strokeStyle = arena.lineColor;
-    g.globalAlpha = 0.25;
-    g.lineWidth = 1.5;
-    g.strokeRect(-outerHalf, -outerHalf, outerHalf * 2, outerHalf * 2);
-    g.globalAlpha = 1;
-
-    // 4 Diagonal foul arrows pointing to corner pockets
+  function drawBoardMarkingsProjected(g, arena) {
+    // 4 Diagonal foul arrows pointing to pockets
     for (let i = 0; i < 4; i++) {
-      g.save();
-      g.rotate(i * Math.PI * 0.5 + Math.PI * 0.25);
-      const startX = 1.65 * PX_PER_UNIT;
-      const endX = 3.72 * PX_PER_UNIT;
+      const ang = i * Math.PI * 0.5 + Math.PI * 0.25;
+      const ca = Math.cos(ang), sa = Math.sin(ang);
+      const px = -sa, pz = ca;
+      const s = 1.85, e = 3.72;
       g.strokeStyle = arena.lineColor;
       g.lineWidth = 2.2;
-      g.beginPath();
-      g.moveTo(startX, 0);
-      g.lineTo(endX, 0);
-      g.stroke();
+      strokeWorldLine(g, ca * s, sa * s, ca * e, sa * e, 4, 0);
 
       // Arrowhead
+      polyPath(g, [
+        projectWorld(ca * (e + 0.22), 0, sa * (e + 0.22)),
+        projectWorld(ca * (e - 0.08) + px * 0.13, 0, sa * (e - 0.08) + pz * 0.13),
+        projectWorld(ca * (e + 0.02), 0, sa * (e + 0.02)),
+        projectWorld(ca * (e - 0.08) - px * 0.13, 0, sa * (e - 0.08) - pz * 0.13)
+      ]);
       g.fillStyle = arena.lineColor;
-      g.beginPath();
-      g.moveTo(endX + 12, 0);
-      g.lineTo(endX - 5, -7);
-      g.lineTo(endX - 1, 0);
-      g.lineTo(endX - 5, 7);
-      g.closePath();
       g.fill();
 
-      // Decorative crescent arc near arrow tail
-      g.beginPath();
-      g.arc(startX + 14, 0, 26, Math.PI * 0.65, Math.PI * 1.35);
+      // Decorative tail arc
       g.strokeStyle = arena.accentColor;
-      g.lineWidth = 2.2;
+      g.lineWidth = 2;
+      worldCirclePath(g, ca * (s + 0.24), sa * (s + 0.24), 0.38, 16, 0, ang + Math.PI * 0.65, ang + Math.PI * 1.35);
       g.stroke();
-
-      g.fillStyle = arena.accentColor;
-      g.beginPath();
-      g.arc(startX + 14 + Math.cos(Math.PI * 0.65) * 26, Math.sin(Math.PI * 0.65) * 26, 3.5, 0, Math.PI * 2);
-      g.arc(startX + 14 + Math.cos(Math.PI * 1.35) * 26, Math.sin(Math.PI * 1.35) * 26, 3.5, 0, Math.PI * 2);
-      g.fill();
-      g.restore();
     }
 
-    // 4 Baseline tracks with vermilion corner circles
-    const blDist = Engine.BASELINE_Z * PX_PER_UNIT;
-    const blHalfLen = Engine.BASELINE_X_LIMIT * PX_PER_UNIT;
-    const trackGap = 0.44 * PX_PER_UNIT;
+    // 4 Double Baseline Tracks + Vermilion End Circles (enlarged for 0.35 striker!)
+    const blZ = Engine.BASELINE_Z;
+    const blX = Engine.BASELINE_X_LIMIT;
+    const gap = 0.26; // total trackGap = 0.52 world units
+    const rotPt = (x, z, k) => {
+      if (k === 0) return [x, z];
+      if (k === 1) return [-z, x];
+      if (k === 2) return [-x, -z];
+      return [z, -x];
+    };
 
-    for (let i = 0; i < 4; i++) {
-      g.save();
-      g.rotate(i * Math.PI * 0.5);
-
-      const yOut = blDist + trackGap * 0.5;
-      const yIn = blDist - trackGap * 0.5;
-
-      // Double baseline rules
+    for (let k = 0; k < 4; k++) {
       g.strokeStyle = arena.lineColor;
-      g.lineWidth = 2.4;
-      g.beginPath();
-      g.moveTo(-blHalfLen, yOut);
-      g.lineTo(blHalfLen, yOut);
-      g.stroke();
+      g.lineWidth = 2.5;
+      const [a0x, a0z] = rotPt(-blX, blZ + gap, k);
+      const [a1x, a1z] = rotPt(blX, blZ + gap, k);
+      strokeWorldLine(g, a0x, a0z, a1x, a1z, 4, 0);
 
       g.lineWidth = 1.6;
-      g.beginPath();
-      g.moveTo(-blHalfLen, yIn);
-      g.lineTo(blHalfLen, yIn);
-      g.stroke();
+      const [b0x, b0z] = rotPt(-blX, blZ - gap, k);
+      const [b1x, b1z] = rotPt(blX, blZ - gap, k);
+      strokeWorldLine(g, b0x, b0z, b1x, b1z, 4, 0);
 
-      // End circles (filled crimson with fine dark rim)
-      const endR = trackGap * 0.5;
-      for (const sx of [-blHalfLen, blHalfLen]) {
-        g.beginPath();
-        g.arc(sx, blDist, endR, 0, Math.PI * 2);
+      for (const side of [-blX, blX]) {
+        const [ex, ez] = rotPt(side, blZ, k);
+        worldCirclePath(g, ex, ez, gap, 20, 0);
         g.fillStyle = arena.accentColor;
         g.fill();
         g.lineWidth = 2.2;
         g.strokeStyle = arena.lineColor;
         g.stroke();
 
-        // Inner gold dot
-        g.beginPath();
-        g.arc(sx, blDist, endR * 0.36, 0, Math.PI * 2);
+        worldCirclePath(g, ex, ez, gap * 0.38, 12, 0);
         g.fillStyle = arena.brassColor;
         g.fill();
       }
-      g.restore();
     }
 
-    // Traditional Center 8-Petal Compass Rose
-    const roseOuter = 1.06 * PX_PER_UNIT;
-    const roseMid = 0.72 * PX_PER_UNIT;
-    const roseInner = 0.28 * PX_PER_UNIT;
+    // Traditional Center 8-Point Compass Rose (enlarged to 1.28 for bigger coins!)
+    const roseOuter = 1.28;
+    const roseMid = 0.78;
+    const roseInner = 0.34;
 
-    // Outer thin circle
     g.strokeStyle = arena.lineColor;
-    g.lineWidth = 2.4;
-    g.beginPath();
-    g.arc(0, 0, roseOuter, 0, Math.PI * 2);
+    g.lineWidth = 2.5;
+    worldCirclePath(g, 0, 0, roseOuter, 48, 0);
     g.stroke();
 
-    // Subtle concentric ring
-    g.strokeStyle = arena.starColor;
-    g.lineWidth = 1.5;
-    g.beginPath();
-    g.arc(0, 0, roseOuter - 7, 0, Math.PI * 2);
+    g.strokeStyle = arena.accentColor;
+    g.lineWidth = 1.8;
+    worldCirclePath(g, 0, 0, roseOuter - 0.11, 48, 0);
     g.stroke();
 
-    // 8 Alternating compass petals
+    // 8 Alternating Crimson/Dark Compass Star Petals (like reference photo 1 & 2!)
     for (let i = 0; i < 8; i++) {
-      g.save();
-      g.rotate((i * Math.PI) / 4);
-      g.beginPath();
-      g.moveTo(0, -roseOuter + 10);
-      g.quadraticCurveTo(16, -roseMid * 0.55, 0, 0);
-      g.quadraticCurveTo(-16, -roseMid * 0.55, 0, -roseOuter + 10);
-      g.closePath();
-      g.fillStyle = i % 2 === 0 ? arena.starColor : arena.lineColor;
-      g.globalAlpha = i % 2 === 0 ? 0.65 : 0.38;
+      const ang = (i * Math.PI) / 4;
+      const ca = Math.cos(ang), sa = Math.sin(ang);
+      const px = -sa, pz = ca;
+      const rTip = i % 2 === 0 ? roseOuter - 0.08 : roseOuter - 0.24;
+      polyPath(g, [
+        projectWorld(0, 0, 0),
+        projectWorld(ca * roseMid * 0.48 + px * 0.16, 0, sa * roseMid * 0.48 + pz * 0.16),
+        projectWorld(ca * rTip, 0, sa * rTip),
+        projectWorld(ca * roseMid * 0.48 - px * 0.16, 0, sa * roseMid * 0.48 - pz * 0.16)
+      ]);
+      g.fillStyle = i % 2 === 0 ? arena.accentColor : arena.lineColor;
+      g.globalAlpha = i % 2 === 0 ? 0.85 : 0.78;
       g.fill();
       g.globalAlpha = 1;
       g.lineWidth = 1;
-      g.strokeStyle = arena.lineColor;
+      g.strokeStyle = '#24130a';
       g.stroke();
-      g.restore();
     }
 
-    // Inner Queen red medallion ring
-    g.beginPath();
-    g.arc(0, 0, roseInner, 0, Math.PI * 2);
+    worldCirclePath(g, 0, 0, roseInner, 28, 0);
     g.fillStyle = arena.accentColor;
-    g.globalAlpha = 0.85;
     g.fill();
-    g.globalAlpha = 1;
-    g.lineWidth = 2;
     g.strokeStyle = arena.lineColor;
+    g.lineWidth = 2;
     g.stroke();
-
-    g.beginPath();
-    g.arc(0, 0, roseInner * 0.48, 0, Math.PI * 2);
-    g.fillStyle = arena.brassColor;
-    g.fill();
-
-    g.restore();
   }
 
-  function roundRectPath(g, x, y, w, h, r) {
-    g.beginPath();
-    g.moveTo(x + r, y);
-    g.lineTo(x + w - r, y);
-    g.quadraticCurveTo(x + w, y, x + w, y + r);
-    g.lineTo(x + w, y + h - r);
-    g.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-    g.lineTo(x + r, y + h);
-    g.quadraticCurveTo(x, y + h, x, y + h - r);
-    g.lineTo(x, y + r);
-    g.quadraticCurveTo(x, y, x + r, y);
-    g.closePath();
+  // ---------- Chunky Glossy 3D Extruded Coins & Ornate Gold Striker ----------
+  function computePieceEllipse(wx, wz, worldR, worldH) {
+    const base = projectWorld(wx, 0, wz);
+    const top = projectWorld(wx, worldH, wz);
+    const rightPt = projectWorld(wx + worldR, worldH, wz);
+    const frontPt = projectWorld(wx, worldH, wz + worldR);
+    const rxTop = Math.max(4, Math.hypot(rightPt.x - top.x, rightPt.y - top.y));
+    const ryTop = Math.max(3, Math.hypot(frontPt.x - top.x, frontPt.y - top.y));
+    const rightBase = projectWorld(wx + worldR, 0, wz);
+    const frontBase = projectWorld(wx, 0, wz + worldR);
+    const rxBase = Math.max(4, Math.hypot(rightBase.x - base.x, rightBase.y - base.y));
+    const ryBase = Math.max(3, Math.hypot(frontBase.x - base.x, frontBase.y - base.y));
+    return { base, top, rxTop, ryTop, rxBase, ryBase };
   }
 
-  // ---------- Piece Rendering ----------
-  function drawCoin(p, px, py, pr, scale) {
-    const r = pr * (scale || 1);
-    if (r <= 1) return;
+  function drawCoin3D(kind, wx, wz, worldR, scaleFactor) {
+    const sc = scaleFactor || 1;
+    const h = prefs.view3D ? (0.23 * sc) : (0.04 * sc);
+    const g = computePieceEllipse(wx, wz, worldR * sc, h);
 
     ctx.save();
-    // Cast shadow onto wood deck
+    // Ambient contact shadow on board deck
     ctx.beginPath();
-    ctx.arc(px + 2.5 * (scale || 1), py + 3.5 * (scale || 1), r * 1.02, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(18, 10, 5, 0.34)';
+    ctx.ellipse(g.base.x + 3 * sc, g.base.y + 4 * sc, g.rxBase * 1.12, g.ryBase * 1.1, 0, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(18, 9, 4, 0.36)';
     ctx.fill();
 
-    // Base turned disc
-    const grad = ctx.createRadialGradient(px - r * 0.3, py - r * 0.32, r * 0.08, px, py, r);
-    if (p.kind === 'white') {
-      grad.addColorStop(0, '#fffdf7');
-      grad.addColorStop(0.62, '#ead8b8');
-      grad.addColorStop(0.92, '#c5a67a');
-      grad.addColorStop(1, '#8c6d45');
-    } else if (p.kind === 'black') {
-      grad.addColorStop(0, '#5a4e46');
-      grad.addColorStop(0.45, '#2b221c');
-      grad.addColorStop(0.88, '#17110d');
-      grad.addColorStop(1, '#090604');
+    // Extruded glossy cylindrical side skirt
+    if (prefs.view3D && g.base.y > g.top.y) {
+      const sideGrad = ctx.createLinearGradient(g.base.x - g.rxBase, g.base.y, g.base.x + g.rxBase, g.base.y);
+      if (kind === 'white') {
+        sideGrad.addColorStop(0, '#9a7e57');
+        sideGrad.addColorStop(0.28, '#e3ceb0');
+        sideGrad.addColorStop(0.55, '#fff9ee');
+        sideGrad.addColorStop(0.82, '#c8ac82');
+        sideGrad.addColorStop(1, '#7a603e');
+      } else if (kind === 'black') {
+        sideGrad.addColorStop(0, '#0a0807');
+        sideGrad.addColorStop(0.25, '#4c433e');
+        sideGrad.addColorStop(0.45, '#191412');
+        sideGrad.addColorStop(0.75, '#594e46');
+        sideGrad.addColorStop(1, '#090706');
+      } else {
+        sideGrad.addColorStop(0, '#4c0b09');
+        sideGrad.addColorStop(0.28, '#c92e25');
+        sideGrad.addColorStop(0.52, '#f05f52');
+        sideGrad.addColorStop(0.82, '#991b14');
+        sideGrad.addColorStop(1, '#3d0806');
+      }
+      ctx.beginPath();
+      ctx.ellipse(g.top.x, g.top.y, g.rxTop, g.ryTop, 0, Math.PI, 0, true);
+      ctx.lineTo(g.base.x + g.rxBase, g.base.y);
+      ctx.ellipse(g.base.x, g.base.y, g.rxBase, g.ryBase, 0, 0, Math.PI, false);
+      ctx.closePath();
+      ctx.fillStyle = sideGrad;
+      ctx.fill();
+
+      // Subtle turned lathe groove midway down side
+      ctx.beginPath();
+      const midY = (g.top.y + g.base.y) * 0.5;
+      ctx.ellipse(g.base.x, midY, g.rxBase * 0.99, g.ryBase * 0.99, 0, 0, Math.PI, false);
+      ctx.strokeStyle = kind === 'white' ? 'rgba(130, 96, 52, 0.35)' : 'rgba(255, 255, 255, 0.16)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+
+    // Top face rim & recessed dish (chunky glossy look from photos!)
+    const topGrad = ctx.createRadialGradient(
+      g.top.x - g.rxTop * 0.28, g.top.y - g.ryTop * 0.32, g.rxTop * 0.08,
+      g.top.x, g.top.y, g.rxTop * 1.05
+    );
+    if (kind === 'white') {
+      topGrad.addColorStop(0, '#fffdf7');
+      topGrad.addColorStop(0.68, '#eddac0');
+      topGrad.addColorStop(1, '#c5a474');
+    } else if (kind === 'black') {
+      topGrad.addColorStop(0, '#5a5049');
+      topGrad.addColorStop(0.5, '#26201c');
+      topGrad.addColorStop(1, '#120e0b');
     } else {
-      // Queen crimson
-      grad.addColorStop(0, '#ef5f50');
-      grad.addColorStop(0.55, '#b6261e');
-      grad.addColorStop(0.92, '#73130f');
-      grad.addColorStop(1, '#420a08');
+      topGrad.addColorStop(0, '#ff6d5d');
+      topGrad.addColorStop(0.55, '#b8241d');
+      topGrad.addColorStop(1, '#6f110d');
     }
 
     ctx.beginPath();
-    ctx.arc(px, py, r, 0, Math.PI * 2);
-    ctx.fillStyle = grad;
+    ctx.ellipse(g.top.x, g.top.y, g.rxTop, g.ryTop, 0, 0, Math.PI * 2);
+    ctx.fillStyle = topGrad;
     ctx.fill();
 
-    // Concentric lathe grooves
-    ctx.strokeStyle = p.kind === 'white'
-      ? 'rgba(130, 96, 52, 0.42)'
-      : (p.kind === 'black' ? 'rgba(218, 186, 128, 0.25)' : 'rgba(246, 208, 120, 0.65)');
-    ctx.lineWidth = Math.max(1, r * 0.075);
+    // Recessed inner bevel rings
+    ctx.strokeStyle = kind === 'white'
+      ? 'rgba(155, 118, 68, 0.45)'
+      : (kind === 'black' ? 'rgba(218, 194, 152, 0.28)' : 'rgba(255, 214, 130, 0.72)');
+    ctx.lineWidth = Math.max(1.2, g.rxTop * 0.075);
     ctx.beginPath();
-    ctx.arc(px, py, r * 0.72, 0, Math.PI * 2);
+    ctx.ellipse(g.top.x, g.top.y, g.rxTop * 0.76, g.ryTop * 0.76, 0, 0, Math.PI * 2);
     ctx.stroke();
 
-    ctx.lineWidth = Math.max(0.8, r * 0.055);
+    ctx.lineWidth = Math.max(1, g.rxTop * 0.05);
     ctx.beginPath();
-    ctx.arc(px, py, r * 0.42, 0, Math.PI * 2);
+    ctx.ellipse(g.top.x, g.top.y, g.rxTop * 0.46, g.ryTop * 0.46, 0, 0, Math.PI * 2);
     ctx.stroke();
 
-    if (p.kind === 'queen') {
-      // Golden engraved crown glyph on Queen
-      ctx.fillStyle = '#f5d27b';
+    // Queen golden crown
+    if (kind === 'queen') {
+      ctx.save();
+      ctx.translate(g.top.x, g.top.y);
+      ctx.scale(1, g.ryTop / Math.max(1, g.rxTop));
+      const s = g.rxTop * 0.36;
+      ctx.fillStyle = '#fae090';
       ctx.beginPath();
-      const s = r * 0.36;
-      ctx.moveTo(px - s, py + s * 0.55);
-      ctx.lineTo(px - s * 1.15, py - s * 0.45);
-      ctx.lineTo(px - s * 0.4, py + s * 0.05);
-      ctx.lineTo(px, py - s * 0.78);
-      ctx.lineTo(px + s * 0.4, py + s * 0.05);
-      ctx.lineTo(px + s * 1.15, py - s * 0.45);
-      ctx.lineTo(px + s, py + s * 0.55);
+      ctx.moveTo(-s, s * 0.55);
+      ctx.lineTo(-s * 1.15, -s * 0.45);
+      ctx.lineTo(-s * 0.4, s * 0.05);
+      ctx.lineTo(0, -s * 0.78);
+      ctx.lineTo(s * 0.4, s * 0.05);
+      ctx.lineTo(s * 1.15, -s * 0.45);
+      ctx.lineTo(s, s * 0.55);
       ctx.closePath();
       ctx.fill();
+      ctx.restore();
     }
 
-    // Gloss highlight arc
+    // Crisp curved specular glint across top
     ctx.beginPath();
-    ctx.arc(px - r * 0.12, py - r * 0.12, r * 0.84, Math.PI * 1.08, Math.PI * 1.72);
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.34)';
-    ctx.lineWidth = Math.max(1, r * 0.08);
+    ctx.ellipse(g.top.x, g.top.y, g.rxTop * 0.85, g.ryTop * 0.85, 0, Math.PI * 1.12, Math.PI * 1.66);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.42)';
+    ctx.lineWidth = Math.max(1.2, g.rxTop * 0.07);
     ctx.stroke();
 
     ctx.restore();
   }
 
-  function drawStriker(p, px, py, pr, scale) {
-    const r = pr * (scale || 1);
-    if (r <= 1) return;
-    const ownerIdx = match.turn === 0 || match.turn === 1 ? match.turn : 0;
+  function drawStriker3D(wx, wz, worldR) {
+    const ownerIdx = (match.turn === 0 || match.turn === 1) ? match.turn : 0;
     const ownerSkinId = (players[ownerIdx] && players[ownerIdx].strikerSkin) || prefs.strikerSkin;
     const skin = Engine.getStrikerSkin(ownerSkinId);
+    const h = prefs.view3D ? 0.27 : 0.05;
+    const g = computePieceEllipse(wx, wz, worldR, h);
 
     ctx.save();
-    // Subtle ready-to-shoot halo when aiming
-    if (match.phase === 'aim' && canLocalControl() && !draggingAim) {
+    // Glowing 4-directional golden aim ring with curved chevron arrows on board deck!
+    if (match.phase === 'aim' && canLocalControl()) {
       const pulse = 0.5 + 0.5 * Math.sin(performance.now() * 0.005);
-      ctx.beginPath();
-      ctx.arc(px, py, r + 5 + pulse * 4, 0, Math.PI * 2);
-      ctx.strokeStyle = `rgba(217, 177, 95, ${0.38 + pulse * 0.35})`;
-      ctx.lineWidth = 2.4;
-      ctx.stroke();
-    }
+      const streak = match.streaks ? (match.streaks[match.turn] || 0) : 0;
+      const isHot = powerArmed || streak >= 2;
+      const ringCol = isHot ? `rgba(255, 168, 52, ${0.65 + pulse * 0.3})` : `rgba(255, 224, 128, ${0.55 + pulse * 0.3})`;
 
-    // Cast shadow
-    ctx.beginPath();
-    ctx.arc(px + 3 * (scale || 1), py + 4 * (scale || 1), r * 1.03, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(15, 8, 4, 0.38)';
-    ctx.fill();
-
-    // Main acrylic/ivory body
-    const grad = ctx.createRadialGradient(px - r * 0.32, py - r * 0.32, r * 0.08, px, py, r);
-    grad.addColorStop(0, skin.shine);
-    grad.addColorStop(0.68, skin.body);
-    grad.addColorStop(1, skin.rim);
-    ctx.beginPath();
-    ctx.arc(px, py, r, 0, Math.PI * 2);
-    ctx.fillStyle = grad;
-    ctx.fill();
-
-    // Inlaid outer brass/colored rim
-    ctx.lineWidth = Math.max(2, r * 0.14);
-    ctx.strokeStyle = skin.rim;
-    ctx.beginPath();
-    ctx.arc(px, py, r * 0.86, 0, Math.PI * 2);
-    ctx.stroke();
-
-    // Inner ring
-    ctx.lineWidth = Math.max(1.2, r * 0.06);
-    ctx.strokeStyle = skin.ring;
-    ctx.beginPath();
-    ctx.arc(px, py, r * 0.58, 0, Math.PI * 2);
-    ctx.stroke();
-
-    // 8-point filigree star glyph
-    ctx.fillStyle = skin.glyph;
-    ctx.beginPath();
-    const spikes = 8;
-    for (let i = 0; i < spikes * 2; i++) {
-      const ang = (i * Math.PI) / spikes;
-      const rad = i % 2 === 0 ? r * 0.48 : r * 0.21;
-      const sx = px + Math.cos(ang) * rad;
-      const sy = py + Math.sin(ang) * rad;
-      if (i === 0) ctx.moveTo(sx, sy);
-      else ctx.lineTo(sx, sy);
-    }
-    ctx.closePath();
-    ctx.fill();
-
-    // Center jewel dot
-    ctx.beginPath();
-    ctx.arc(px, py, r * 0.12, 0, Math.PI * 2);
-    ctx.fillStyle = skin.shine;
-    ctx.fill();
-
-    ctx.restore();
-  }
-
-  function drawAimOverlay(sx, sz, dx, dz, power, isRemote) {
-    if (!match.striker || power < 0.03) return;
-    const sPos = wToC(sx, sz);
-    const sr = match.striker.r * PX_PER_UNIT;
-    const preview = Engine.computeAimPreview(match, sx, sz, dx, dz);
-
-    ctx.save();
-    // Slingshot pull-back elastic ring behind striker
-    const pullDist = (0.35 + power * 1.45) * PX_PER_UNIT;
-    const dirC = wToC(sx + dx, sz + dz);
-    const nx = dirC.x - sPos.x;
-    const ny = dirC.y - sPos.y;
-    const nlen = Math.hypot(nx, ny) || 1;
-    const ux = nx / nlen;
-    const uy = ny / nlen;
-
-    const ringColor = power > 0.78 ? '#e35e4b' : (power > 0.45 ? '#e9bd5f' : '#58b882');
-
-    // Dynamic power circle around striker
-    ctx.beginPath();
-    ctx.arc(sPos.x, sPos.y, sr + 8 + power * 28, 0, Math.PI * 2);
-    ctx.strokeStyle = isRemote ? 'rgba(217, 177, 95, 0.4)' : ringColor;
-    ctx.lineWidth = isRemote ? 2 : 3;
-    ctx.globalAlpha = 0.72;
-    ctx.stroke();
-
-    // Pull handle line (behind striker)
-    const backX = sPos.x - ux * pullDist;
-    const backY = sPos.y - uy * pullDist;
-    ctx.beginPath();
-    ctx.moveTo(sPos.x, sPos.y);
-    ctx.lineTo(backX, backY);
-    ctx.strokeStyle = ringColor;
-    ctx.lineWidth = 4;
-    ctx.lineCap = 'round';
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.arc(backX, backY, 9, 0, Math.PI * 2);
-    ctx.fillStyle = ringColor;
-    ctx.fill();
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = '#fff5dc';
-    ctx.stroke();
-
-    // Forward dotted trajectory line to first hit
-    if (preview) {
-      const hPos = wToC(preview.hitX, preview.hitZ);
-      ctx.setLineDash([7, 8]);
-      ctx.lineWidth = isRemote ? 2 : 2.8;
-      ctx.strokeStyle = isRemote ? 'rgba(255, 232, 180, 0.55)' : 'rgba(42, 24, 12, 0.78)';
-      ctx.beginPath();
-      ctx.moveTo(sPos.x, sPos.y);
-      ctx.lineTo(hPos.x, hPos.y);
-      ctx.stroke();
-      ctx.setLineDash([]);
-
-      // Ghost striker ring at contact
-      ctx.beginPath();
-      ctx.arc(hPos.x, hPos.y, sr, 0, Math.PI * 2);
-      ctx.strokeStyle = isRemote ? 'rgba(255, 232, 180, 0.5)' : ringColor;
-      ctx.lineWidth = 2;
+      worldCirclePath(g_ctx(), wx, wz, worldR * 1.56 + pulse * 0.05, 42, 0.01);
+      ctx.strokeStyle = ringCol;
+      ctx.lineWidth = isHot ? 4 : 2.8;
       ctx.stroke();
 
-      // Coin deflection guide arrow
-      if (preview.hitKind === 'piece' && preview.targetX !== null) {
-        const tPos = wToC(preview.targetX, preview.targetZ);
-        const defEnd = wToC(
-          preview.targetX + preview.deflectDx * (1.2 + power * 1.4),
-          preview.targetZ + preview.deflectDz * (1.2 + power * 1.4)
-        );
-        ctx.beginPath();
-        ctx.moveTo(tPos.x, tPos.y);
-        ctx.lineTo(defEnd.x, defEnd.y);
-        ctx.strokeStyle = '#b83227';
-        ctx.lineWidth = 2.6;
-        ctx.stroke();
-
-        // Arrowhead
-        const ang = Math.atan2(defEnd.y - tPos.y, defEnd.x - tPos.x);
-        ctx.fillStyle = '#b83227';
-        ctx.beginPath();
-        ctx.moveTo(defEnd.x, defEnd.y);
-        ctx.lineTo(defEnd.x - Math.cos(ang - 0.45) * 11, defEnd.y - Math.sin(ang - 0.45) * 11);
-        ctx.lineTo(defEnd.x - Math.cos(ang + 0.45) * 11, defEnd.y - Math.sin(ang + 0.45) * 11);
-        ctx.closePath();
+      // 4 Directional arrows (up, down, left, right) on the board plane
+      for (let i = 0; i < 4; i++) {
+        const a = i * Math.PI * 0.5;
+        const ca = Math.cos(a), sa = Math.sin(a);
+        const px = -sa, pz = ca;
+        const tipR = worldR * 1.88 + pulse * 0.05;
+        const baseR = worldR * 1.62 + pulse * 0.05;
+        polyPath(ctx, [
+          projectWorld(wx + ca * tipR, 0.02, wz + sa * tipR),
+          projectWorld(wx + ca * baseR + px * 0.11, 0.02, wz + sa * baseR + pz * 0.11),
+          projectWorld(wx + ca * baseR - px * 0.11, 0.02, wz + sa * baseR - pz * 0.11)
+        ]);
+        ctx.fillStyle = isHot ? '#ffae34' : '#ffe596';
         ctx.fill();
       }
     }
 
-    // Power % readout near pull handle
-    if (!isRemote) {
-      ctx.globalAlpha = 1;
-      ctx.font = 'bold 15px -apple-system, BlinkMacSystemFont, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      const label = `${Math.round(power * 100)}%`;
-      const lx = backX;
-      const ly = backY + (uy > 0 ? -24 : 24);
-      ctx.fillStyle = 'rgba(22, 14, 9, 0.85)';
-      roundRectPath(ctx, lx - 24, ly - 11, 48, 22, 11);
+    // Soft contact shadow
+    ctx.beginPath();
+    ctx.ellipse(g.base.x + 4, g.base.y + 5, g.rxBase * 1.15, g.ryBase * 1.14, 0, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(15, 7, 3, 0.44)';
+    ctx.fill();
+
+    // Thick gleaming solid-gold cylindrical side skirt!
+    if (prefs.view3D && g.base.y > g.top.y) {
+      const sideGrad = ctx.createLinearGradient(g.base.x - g.rxBase, g.base.y, g.base.x + g.rxBase, g.base.y);
+      sideGrad.addColorStop(0, '#6a440d');
+      sideGrad.addColorStop(0.22, '#f0c869');
+      sideGrad.addColorStop(0.38, '#fff4cf');
+      sideGrad.addColorStop(0.62, '#c78c28');
+      sideGrad.addColorStop(0.86, '#fae08f');
+      sideGrad.addColorStop(1, '#5d3b0b');
+      ctx.beginPath();
+      ctx.ellipse(g.top.x, g.top.y, g.rxTop, g.ryTop, 0, Math.PI, 0, true);
+      ctx.lineTo(g.base.x + g.rxBase, g.base.y);
+      ctx.ellipse(g.base.x, g.base.y, g.rxBase, g.ryBase, 0, 0, Math.PI, false);
+      ctx.closePath();
+      ctx.fillStyle = sideGrad;
       ctx.fill();
-      ctx.fillStyle = '#f5dc99';
-      ctx.fillText(label, lx, ly + 0.5);
+    }
+
+    // Top ornate inlay face (gold filigree + ivory/skin body + raised gold center dome)
+    const tg = ctx.createRadialGradient(g.top.x - g.rxTop * 0.25, g.top.y - g.ryTop * 0.28, 3, g.top.x, g.top.y, g.rxTop);
+    tg.addColorStop(0, skin.shine);
+    tg.addColorStop(0.7, skin.body);
+    tg.addColorStop(1, skin.rim);
+    ctx.beginPath();
+    ctx.ellipse(g.top.x, g.top.y, g.rxTop, g.ryTop, 0, 0, Math.PI * 2);
+    ctx.fillStyle = tg;
+    ctx.fill();
+
+    // Outer solid-gold lip
+    ctx.strokeStyle = '#d49d35';
+    ctx.lineWidth = Math.max(2.5, g.rxTop * 0.13);
+    ctx.beginPath();
+    ctx.ellipse(g.top.x, g.top.y, g.rxTop * 0.89, g.ryTop * 0.89, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Engraved dotted floral filigree band
+    const ratio = g.ryTop / Math.max(1, g.rxTop);
+    ctx.save();
+    ctx.translate(g.top.x, g.top.y);
+    ctx.scale(1, ratio);
+    ctx.strokeStyle = skin.ring;
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash([4, 3]);
+    ctx.beginPath();
+    ctx.arc(0, 0, g.rxTop * 0.67, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Ornate 8-point filigree star
+    ctx.fillStyle = skin.rim;
+    ctx.beginPath();
+    for (let i = 0; i < 16; i++) {
+      const ang = (i * Math.PI) / 8;
+      const rad = i % 2 === 0 ? g.rxTop * 0.48 : g.rxTop * 0.24;
+      if (i === 0) ctx.moveTo(Math.cos(ang) * rad, Math.sin(ang) * rad);
+      else ctx.lineTo(Math.cos(ang) * rad, Math.sin(ang) * rad);
+    }
+    ctx.closePath();
+    ctx.fill();
+
+    // Raised brushed-gold center dome
+    const dg = ctx.createRadialGradient(-g.rxTop * 0.08, -g.rxTop * 0.08, 1, 0, 0, g.rxTop * 0.24);
+    dg.addColorStop(0, '#fff7dc');
+    dg.addColorStop(0.55, '#e2b14b');
+    dg.addColorStop(1, '#8c5e14');
+    ctx.fillStyle = dg;
+    ctx.beginPath();
+    ctx.arc(0, 0, g.rxTop * 0.24, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Overhead glossy glint
+    ctx.beginPath();
+    ctx.ellipse(g.top.x, g.top.y, g.rxTop * 0.85, g.ryTop * 0.85, 0, Math.PI * 1.1, Math.PI * 1.68);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+    ctx.lineWidth = Math.max(1.4, g.rxTop * 0.07);
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  function g_ctx() { return ctx; }
+
+  // ---------- 3D Aim Guides, Bank Reflection & Power Gauge ----------
+  function updatePowerGauge(pow) {
+    const p = Math.max(0, Math.min(1, pow || 0));
+    const fill = $('powerGaugeFill');
+    const pct = $('powerGaugePct');
+    if (fill) fill.style.height = `${Math.round(p * 100)}%`;
+    if (pct) pct.textContent = `${Math.round(p * 100)}%`;
+  }
+
+  function drawAimOverlay3D(sx, sz, dx, dz, power, isRemote) {
+    if (!match.striker || power < 0.03) return;
+    const preview = Engine.computeAimPreview(match, sx, sz, dx, dz, prefs.bankAim);
+    const ringColor = powerArmed ? '#ffae34' : (power > 0.78 ? '#ff5c47' : (power > 0.45 ? '#ffd45e' : '#52d487'));
+    const sTop = projectWorld(sx, 0.04, sz);
+
+    ctx.save();
+    // Slingshot pull-back cord behind striker
+    const pullLen = 0.45 + power * 1.55;
+    const back = projectWorld(sx - dx * pullLen, 0.04, sz - dz * pullLen);
+    ctx.strokeStyle = isRemote ? 'rgba(255, 224, 140, 0.45)' : ringColor;
+    ctx.lineWidth = 4.5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(sTop.x, sTop.y);
+    ctx.lineTo(back.x, back.y);
+    ctx.stroke();
+
+    ctx.fillStyle = ringColor;
+    ctx.beginPath();
+    ctx.arc(back.x, back.y, 10, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#fff8df';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    if (preview) {
+      const hPos = projectWorld(preview.hitX, 0.04, preview.hitZ);
+      ctx.setLineDash([8, 8]);
+      ctx.lineWidth = isRemote ? 2.2 : 3.2;
+      ctx.strokeStyle = isRemote ? 'rgba(255, 232, 180, 0.55)' : 'rgba(255, 244, 198, 0.92)';
+      ctx.beginPath();
+      ctx.moveTo(sTop.x, sTop.y);
+      ctx.lineTo(hPos.x, hPos.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Target crosshair ring (like photo 1!)
+      worldCirclePath(ctx, preview.hitX, preview.hitZ, match.striker.r, 28, 0.03);
+      ctx.strokeStyle = ringColor;
+      ctx.lineWidth = 2.6;
+      ctx.stroke();
+
+      // Coin deflection guide arrows
+      if (preview.hitKind === 'piece' && preview.targetX !== null) {
+        const tPos = projectWorld(preview.targetX, 0.05, preview.targetZ);
+        const defEnd = projectWorld(
+          preview.targetX + preview.deflectDx * (1.2 + power * 1.4),
+          0.05,
+          preview.targetZ + preview.deflectDz * (1.2 + power * 1.4)
+        );
+        ctx.strokeStyle = '#ffe594';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(tPos.x, tPos.y);
+        ctx.lineTo(defEnd.x, defEnd.y);
+        ctx.stroke();
+
+        const ang = Math.atan2(defEnd.y - tPos.y, defEnd.x - tPos.x);
+        ctx.fillStyle = '#ffe594';
+        ctx.beginPath();
+        ctx.moveTo(defEnd.x, defEnd.y);
+        ctx.lineTo(defEnd.x - Math.cos(ang - 0.45) * 12, defEnd.y - Math.sin(ang - 0.45) * 12);
+        ctx.lineTo(defEnd.x - Math.cos(ang + 0.45) * 12, defEnd.y - Math.sin(ang + 0.45) * 12);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // 2nd-segment Bank Reflection preview off wooden rail!
+      if (prefs.bankAim && preview.hitKind === 'wall' && preview.bankHitX !== undefined) {
+        const bhPos = projectWorld(preview.bankHitX, 0.04, preview.bankHitZ);
+        ctx.setLineDash([6, 7]);
+        ctx.strokeStyle = 'rgba(255, 206, 84, 0.88)';
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.moveTo(hPos.x, hPos.y);
+        ctx.lineTo(bhPos.x, bhPos.y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        worldCirclePath(ctx, preview.bankHitX, preview.bankHitZ, match.striker.r * 0.82, 20, 0.03);
+        ctx.strokeStyle = 'rgba(255, 206, 84, 0.72)';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
     }
 
     ctx.restore();
   }
 
   function spawnDust(wx, wz, count, color) {
-    const pos = wToC(wx, wz);
+    const pos = projectWorld(wx, 0.1, wz);
     for (let i = 0; i < count; i++) {
       const ang = Math.random() * Math.PI * 2;
-      const spd = 28 + Math.random() * 75;
+      const spd = 28 + Math.random() * 82;
       particles.push({
-        x: pos.x,
-        y: pos.y,
-        vx: Math.cos(ang) * spd,
-        vy: Math.sin(ang) * spd,
-        life: 0.35 + Math.random() * 0.25,
-        maxLife: 0.6,
-        r: 2 + Math.random() * 3.5,
-        color: color || 'rgba(255, 248, 232, 0.85)'
+        x: pos.x, y: pos.y, vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd,
+        life: 0.35 + Math.random() * 0.25, maxLife: 0.6, r: 2 + Math.random() * 3.5,
+        color: color || 'rgba(255, 248, 224, 0.88)'
       });
     }
   }
 
   function spawnFloatText(wx, wz, text, color) {
-    const pos = wToC(wx, wz);
-    floatTexts.push({
-      x: pos.x,
-      y: pos.y,
-      text,
-      color: color || '#f4d382',
-      life: 1.25,
-      maxLife: 1.25
-    });
+    const pos = projectWorld(wx, 0.4, wz);
+    floatTexts.push({ x: pos.x, y: pos.y, text, color: color || '#ffe082', life: 1.3, maxLife: 1.3 });
   }
 
   function triggerFXFromStep(hits, pockets) {
@@ -869,7 +1053,7 @@
         if (h.type === 'piece') {
           AudioFX.playClack(h.impulse);
           if (h.impulse > 5.5) {
-            spawnDust(h.x, h.z, 4, 'rgba(255, 246, 224, 0.72)');
+            spawnDust(h.x, h.z, 4, 'rgba(255, 246, 220, 0.78)');
             haptic(12);
           }
         } else {
@@ -877,12 +1061,11 @@
         }
       }
       if (maxImp > 12) {
-        shakeTime = 0.14;
-        shakeMag = Math.min(7, maxImp * 0.3);
+        shakeTime = 0.15;
+        shakeMag = Math.min(7, maxImp * 0.32);
         haptic(26);
       }
     }
-
     if (pockets && pockets.length) {
       for (let i = 0; i < pockets.length; i++) {
         const pk = pockets[i];
@@ -890,37 +1073,35 @@
         const isFoul = pk.kind === 'striker';
         AudioFX.playPocket(isQ, pk.x2, isFoul);
         haptic(isFoul ? 55 : (isQ ? 45 : 30));
-        dropAnims.push({
-          kind: pk.kind,
-          x: pk.x,
-          z: pk.z,
-          life: 0.32,
-          maxLife: 0.32
-        });
-        spawnDust(pk.x, pk.z, isQ ? 14 : 8, isQ ? 'rgba(246, 206, 108, 0.9)' : 'rgba(242, 228, 198, 0.8)');
-        if (isFoul) {
-          spawnFloatText(pk.x, pk.z, 'FOUL -20', '#f07161');
-        } else if (isQ) {
-          spawnFloatText(pk.x, pk.z, pk.x2 ? 'QUEEN 2×!' : 'QUEEN!', '#f6cf78');
-        } else {
+        dropAnims.push({ kind: pk.kind, x: pk.x, z: pk.z, life: 0.34, maxLife: 0.34 });
+        spawnDust(pk.x, pk.z, isQ ? 16 : 9, isQ ? 'rgba(255, 214, 96, 0.92)' : 'rgba(246, 232, 198, 0.85)');
+        if (isFoul) spawnFloatText(pk.x, pk.z, 'FOUL -20', '#ff7060');
+        else if (isQ) spawnFloatText(pk.x, pk.z, pk.x2 ? 'QUEEN 2×!' : 'QUEEN!', '#ffdb78');
+        else {
           const pts = pk.kind === 'white' ? 20 : (match.ruleMode === 'freestyle' ? 10 : 20);
-          const total = pk.x2 ? pts * 2 : pts;
-          spawnFloatText(pk.x, pk.z, pk.x2 ? `2× +${total}` : `+${total}`, pk.x2 ? '#ffe082' : '#f7f0e2');
+          spawnFloatText(pk.x, pk.z, pk.x2 ? `2× +${pts * 2}` : `+${pts}`, pk.x2 ? '#ffe082' : '#fff4dc');
         }
       }
     }
   }
 
-  // ---------- Main Render Loop ----------
+  // ---------- Main 3D Render Loop ----------
   function renderFrame(dt) {
-    // Advance particles & FX
+    // Countdown timer during active aim turn
+    if (match.phase === 'aim') {
+      turnTimerAcc += dt;
+      if (turnTimerAcc >= 1) {
+        turnTimerAcc -= 1;
+        turnTimerSec = Math.max(0, turnTimerSec - 1);
+        updateTurnTimerUI();
+      }
+    }
+
+    // Advance particles / drops / floats
     for (let i = particles.length - 1; i >= 0; i--) {
       const pt = particles[i];
-      pt.x += pt.vx * dt;
-      pt.y += pt.vy * dt;
-      pt.vx *= 0.92;
-      pt.vy *= 0.92;
-      pt.life -= dt;
+      pt.x += pt.vx * dt; pt.y += pt.vy * dt;
+      pt.vx *= 0.92; pt.vy *= 0.92; pt.life -= dt;
       if (pt.life <= 0) particles.splice(i, 1);
     }
     for (let i = dropAnims.length - 1; i >= 0; i--) {
@@ -928,12 +1109,11 @@
       if (dropAnims[i].life <= 0) dropAnims.splice(i, 1);
     }
     for (let i = floatTexts.length - 1; i >= 0; i--) {
-      floatTexts[i].y -= 34 * dt;
-      floatTexts[i].life -= dt;
+      floatTexts[i].y -= 34 * dt; floatTexts[i].life -= dt;
       if (floatTexts[i].life <= 0) floatTexts.splice(i, 1);
     }
 
-    // Local physics simulation for AI, Pass-and-Play & Trick-Shot Challenges
+    // Local physics simulation
     if ((mode === 'ai' || mode === 'local' || mode === 'challenge') && match.phase === 'simulating') {
       accumulator += Math.min(dt, 0.05);
       while (accumulator >= Engine.FIXED_DT && match.phase === 'simulating') {
@@ -949,7 +1129,24 @@
       accumulator = 0;
     }
 
-    // AI slide telegraph animation
+    // Record speed trails for fast pieces
+    if (match.phase === 'simulating') {
+      for (let i = 0; i < match.pieces.length; i++) {
+        const p = match.pieces[i];
+        if (p.state !== 'active') continue;
+        const spd = Math.hypot(p.vx || 0, p.vz || 0);
+        if (spd > 3.2) {
+          let arr = trails.get(p.id);
+          if (!arr) { arr = []; trails.set(p.id, arr); }
+          arr.push({ x: p.x, z: p.z, kind: p.kind, boost: shotWasBoost && p.kind === 'striker' });
+          if (arr.length > 8) arr.shift();
+        }
+      }
+    } else if (trails.size > 0) {
+      trails.clear();
+    }
+
+    // AI slide telegraph
     if (aiSlideAnim) {
       aiSlideAnim.elapsed += dt;
       const t = Math.min(1, aiSlideAnim.elapsed / aiSlideAnim.duration);
@@ -957,81 +1154,95 @@
       match.striker.x = aiSlideAnim.startX + (aiSlideAnim.targetX - aiSlideAnim.startX) * ease;
       if (t >= 1) {
         const shot = aiSlideAnim.shot;
-        aiSlideAnim = null;
-        remoteAim = null;
+        aiSlideAnim = null; remoteAim = null;
         if (match.phase === 'aim' && match.turn === 1) {
-          const res = match.strike(1, shot.dx, shot.dz, shot.power, shot.sx);
-          if (res.ok) AudioFX.playClack(shot.power * 16);
+          shotWasBoost = false;
+          if (match.strike(1, shot.dx, shot.dz, shot.power, shot.sx, false).ok) AudioFX.playClack(shot.power * 16);
         }
       } else if (t > 0.45) {
         remoteAim = {
-          seat: 1,
-          dx: aiSlideAnim.shot.dx,
-          dz: aiSlideAnim.shot.dz,
-          power: aiSlideAnim.shot.power * Math.min(1, (t - 0.45) / 0.45),
-          aiming: true
+          seat: 1, dx: aiSlideAnim.shot.dx, dz: aiSlideAnim.shot.dz,
+          power: aiSlideAnim.shot.power * Math.min(1, (t - 0.45) / 0.45), aiming: true
         };
       }
     }
 
-    // Screen shake transform
+    // Update live power meter
+    if (draggingAim) updatePowerGauge(aimPower);
+    else if (lockedAim && canLocalControl()) updatePowerGauge(lockedAim.power);
+    else if (remoteAim && remoteAim.aiming) updatePowerGauge(remoteAim.power);
+    else updatePowerGauge(0);
+
+    // Draw frame
     ctx.save();
     ctx.clearRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
     if (shakeTime > 0) {
       shakeTime = Math.max(0, shakeTime - dt);
-      const mag = shakeMag * (shakeTime / 0.14);
-      ctx.translate((Math.random() - 0.5) * mag * 2, (Math.random() - 0.5) * mag * 2);
+      const mg = shakeMag * (shakeTime / 0.15);
+      ctx.translate((Math.random() - 0.5) * mg * 2, (Math.random() - 0.5) * mg * 2);
     }
 
-    // Draw cached wooden board
     ctx.drawImage(ensureBoardCache(), 0, 0);
+
+    // Motion trails on deck
+    trails.forEach((pts) => {
+      for (let i = 0; i < pts.length; i++) {
+        const t = pts[i];
+        const frac = (i + 1) / pts.length;
+        const proj = projectWorld(t.x, 0.08, t.z);
+        ctx.save();
+        ctx.globalAlpha = frac * (t.boost ? 0.48 : 0.24);
+        ctx.fillStyle = t.boost ? '#ffb03a' : (t.kind === 'queen' ? '#ff6a56' : '#fff0c8');
+        ctx.beginPath();
+        ctx.arc(proj.x, proj.y, (t.kind === 'striker' ? 16 : 10) * frac, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    });
 
     // Pocket drop shrink animations
     for (let i = 0; i < dropAnims.length; i++) {
       const da = dropAnims[i];
       const frac = Math.max(0, da.life / da.maxLife);
-      const pos = wToC(da.x, da.z);
-      const rad = (da.kind === 'striker' ? Engine.STRIKER_RADIUS : Engine.COIN_RADIUS) * PX_PER_UNIT;
       ctx.save();
       ctx.globalAlpha = frac;
-      drawCoin({ kind: da.kind === 'striker' ? 'white' : da.kind }, pos.x, pos.y, rad, 0.3 + frac * 0.7);
+      drawCoin3D(da.kind === 'striker' ? 'white' : da.kind, da.x, da.z, Engine.COIN_RADIUS, 0.35 + frac * 0.65);
       ctx.restore();
     }
 
-    // Draw active coins
-    for (let i = 0; i < match.pieces.length; i++) {
-      const p = match.pieces[i];
-      if (p.state !== 'active' || p.kind === 'striker') continue;
-      const pos = wToC(p.x, p.z);
-      drawCoin(p, pos.x, pos.y, p.r * PX_PER_UNIT, 1);
-    }
-
-    // Highlight pending Queen indicator ring near center
+    // Highlight pending Queen indicator
     if (match.queenState === 'pending_cover') {
       const pulse = 0.5 + 0.5 * Math.sin(performance.now() * 0.006);
-      ctx.save();
-      ctx.beginPath();
-      ctx.arc(HALF_CANVAS, HALF_CANVAS, 34 + pulse * 10, 0, Math.PI * 2);
-      ctx.strokeStyle = `rgba(224, 92, 76, ${0.4 + pulse * 0.4})`;
+      worldCirclePath(ctx, 0, 0, 0.72 + pulse * 0.18, 32, 0.02);
+      ctx.strokeStyle = `rgba(255, 108, 86, ${0.45 + pulse * 0.4})`;
       ctx.lineWidth = 3;
       ctx.stroke();
-      ctx.restore();
     }
 
-    // Aim trajectory guides (behind striker top highlight)
+    // Aim trajectory guides
     if (draggingAim && canLocalControl() && match.striker && match.striker.state === 'active') {
-      drawAimOverlay(match.striker.x, match.striker.z, aimDx, aimDz, aimPower, false);
+      drawAimOverlay3D(match.striker.x, match.striker.z, aimDx, aimDz, aimPower, false);
+    } else if (lockedAim && canLocalControl() && match.striker && match.striker.state === 'active') {
+      drawAimOverlay3D(match.striker.x, match.striker.z, lockedAim.dx, lockedAim.dz, lockedAim.power, false);
     } else if (remoteAim && remoteAim.aiming && match.phase === 'aim' && match.striker && match.striker.state === 'active') {
-      drawAimOverlay(match.striker.x, match.striker.z, remoteAim.dx, remoteAim.dz, remoteAim.power, true);
+      drawAimOverlay3D(match.striker.x, match.striker.z, remoteAim.dx, remoteAim.dz, remoteAim.power, true);
     }
 
-    // Draw striker
-    if (match.striker && match.striker.state === 'active') {
-      const sPos = wToC(match.striker.x, match.striker.z);
-      drawStriker(match.striker, sPos.x, sPos.y, match.striker.r * PX_PER_UNIT, 1);
+    // Depth-sorted 3D pieces (far to near!)
+    const active = [];
+    for (let i = 0; i < match.pieces.length; i++) {
+      const p = match.pieces[i];
+      if (p.state !== 'active') continue;
+      active.push({ p, depth: projectWorld(p.x, 0, p.z).depth });
+    }
+    active.sort((a, b) => b.depth - a.depth);
+    for (let i = 0; i < active.length; i++) {
+      const p = active[i].p;
+      if (p.kind === 'striker') drawStriker3D(p.x, p.z, p.r);
+      else drawCoin3D(p.kind, p.x, p.z, p.r, 1);
     }
 
-    // Chalk dust particles
+    // Dust puffs
     for (let i = 0; i < particles.length; i++) {
       const pt = particles[i];
       ctx.save();
@@ -1043,16 +1254,16 @@
       ctx.restore();
     }
 
-    // Floating score popups
+    // Floating score callouts
     for (let i = 0; i < floatTexts.length; i++) {
       const ft = floatTexts[i];
       ctx.save();
       ctx.globalAlpha = Math.min(1, ft.life / (ft.maxLife * 0.45));
-      ctx.font = 'bold 22px Palatino Linotype, Georgia, serif';
+      ctx.font = 'bold 24px Palatino Linotype, Georgia, serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.lineWidth = 4;
-      ctx.strokeStyle = 'rgba(20, 11, 6, 0.85)';
+      ctx.strokeStyle = 'rgba(20, 10, 5, 0.9)';
       ctx.strokeText(ft.text, ft.x, ft.y);
       ctx.fillStyle = ft.color;
       ctx.fillText(ft.text, ft.x, ft.y);
@@ -1069,18 +1280,17 @@
     requestAnimationFrame(loop);
   }
 
-  // ---------- Pointer Input (Mouse & Touch Slingshot Aiming) ----------
+  // ---------- Pointer Aiming & STRIKE! ----------
   function onPointerDown(ev) {
     AudioFX.unlock();
     if (!canLocalControl() || !match.striker || match.striker.state !== 'active') return;
     const cp = pointerToCanvas(ev);
-    const sPos = wToC(match.striker.x, match.striker.z);
-    const dist = Math.hypot(cp.x - sPos.x, cp.y - sPos.y);
-    // Allow starting aim pull near the striker (generous hit target for touch)
-    if (dist <= 95) {
+    const sPos = projectWorld(match.striker.x, 0.14, match.striker.z);
+    if (Math.hypot(cp.x - sPos.x, cp.y - sPos.y) <= 115) {
       draggingAim = true;
       pointerId = ev.pointerId;
       aimPower = 0;
+      lockedAim = null;
       canvas.setPointerCapture(ev.pointerId);
       updateAimFromPointer(cp);
       ev.preventDefault();
@@ -1092,13 +1302,11 @@
     const pullX = match.striker.x - wp.x;
     const pullZ = match.striker.z - wp.z;
     const pullLen = Math.hypot(pullX, pullZ);
-    if (pullLen < 0.16) {
-      aimPower = 0;
-      return;
-    }
+    if (pullLen < 0.18) { aimPower = 0; return; }
     aimDx = pullX / pullLen;
     aimDz = pullZ / pullLen;
-    aimPower = Math.max(0.08, Math.min(1, pullLen / 2.25));
+    aimPower = Math.max(0.10, Math.min(1, pullLen / 2.2));
+    lockedAim = { dx: aimDx, dz: aimDz, power: aimPower };
 
     if (mode === 'online' && wsOpen) {
       const now = performance.now();
@@ -1111,8 +1319,7 @@
 
   function onPointerMove(ev) {
     if (!draggingAim || ev.pointerId !== pointerId) return;
-    const cp = pointerToCanvas(ev);
-    updateAimFromPointer(cp);
+    updateAimFromPointer(pointerToCanvas(ev));
     ev.preventDefault();
   }
 
@@ -1121,7 +1328,7 @@
     draggingAim = false;
     try { canvas.releasePointerCapture(ev.pointerId); } catch (_) {}
 
-    if (aimPower >= 0.08 && canLocalControl()) {
+    if (aimPower >= 0.10 && canLocalControl()) {
       fireStrike(aimDx, aimDz, aimPower);
     } else if (mode === 'online' && wsOpen) {
       wsSend({ type: 'AIM', dx: 0, dz: 0, power: 0, aiming: false });
@@ -1136,9 +1343,28 @@
       wsSend({ type: 'STRIKE', sx, dx, dz, power });
       return;
     }
-    const res = match.strike(match.turn, dx, dz, power, sx);
+    // Save undo snapshot for solo offline modes
+    if (mode === 'ai' || mode === 'challenge') {
+      undoStack = {
+        snapshot: match.getFullSnapshot(),
+        powerCharges,
+        challenge: match.challenge ? Object.assign({}, match.challenge) : null
+      };
+    }
+    const useBoost = powerArmed && powerCharges > 0;
+    shotWasBoost = useBoost;
+    if (useBoost) {
+      powerCharges = Math.max(0, powerCharges - 1);
+      powerArmed = false;
+    }
+    lockedAim = null;
+    const res = match.strike(match.turn, dx, dz, power, sx, useBoost);
     if (res.ok) {
-      AudioFX.playClack(power * 16);
+      AudioFX.playClack(power * (useBoost ? 24 : 16));
+      if (useBoost) {
+        haptic(40);
+        showToast('⚡ POWER SHOT!');
+      }
       updateHUD();
     } else {
       showToast(res.error || 'Cannot shoot right now');
@@ -1149,8 +1375,7 @@
     AudioFX.unlock();
     if (!canLocalControl()) return;
     const raw = parseFloat(strikerSlider.value);
-    const x = flipView ? -raw : raw;
-    match.setStrikerX(match.turn, x);
+    match.setStrikerX(match.turn, flipView ? -raw : raw);
     AudioFX.playSlideTick();
     if (mode === 'online' && wsOpen) {
       const now = performance.now();
@@ -1166,25 +1391,45 @@
   canvas.addEventListener('pointerup', onPointerUp);
   canvas.addEventListener('pointercancel', onPointerUp);
 
-  // ---------- Turn Resolution & AI ----------
+  // ---------- Turn Resolution, Streaks & Timer ----------
+  function updateTurnTimerUI() {
+    const el = $('turnTimerPill');
+    if (!el) return;
+    if (match.phase === 'gameover') {
+      el.textContent = 'GAME OVER';
+      return;
+    }
+    const s = String(turnTimerSec).padStart(2, '0');
+    const who = canLocalControl() ? 'YOUR TURN' : (mode === 'spectator' ? `P${match.turn + 1} TURN` : 'OPPONENT');
+    el.textContent = `${who} • 0:${s}`;
+  }
+
   function handleTurnSettled(summary) {
+    turnTimerSec = 30;
+    turnTimerAcc = 0;
+    shotWasBoost = false;
+    // Recharge 1 Power Shot every 3 shots in local modes
+    if (mode !== 'online' && match.shotCount > 0 && match.shotCount % 3 === 0 && powerCharges < 1) {
+      powerCharges = 1;
+      showToast('⚡ Power Shot recharged!');
+    }
+
     if (summary) {
-      if (summary.outcome === 'challenge_won') {
+      if (summary.streak >= 2 && summary.outcome !== 'foul') {
+        showToast(`🔥 ${summary.streak}× HOT STREAK!`);
+      } else if (summary.outcome === 'challenge_won') {
         const stars = match.challengeStars || 1;
         const prev = Number(progress.challengeStars[activeChallengeId]) || 0;
-        if (stars > prev) {
-          progress.challengeStars[activeChallengeId] = stars;
-          saveProgress();
-        }
+        if (stars > prev) { progress.challengeStars[activeChallengeId] = stars; saveProgress(); }
         buildChallengePicker();
         showToast(`Challenge Complete! ${'★'.repeat(stars)}`);
       } else if (summary.outcome === 'challenge_failed') {
-        showToast('Out of shots — tap Retry to try again!');
+        showToast('Out of shots — tap Retry!');
       } else if (summary.outcome === 'queen_covered') {
         AudioFX.playQueenCover();
         showToast('Queen Covered! +50 Bonus');
       } else if (summary.outcome === 'queen_pending') {
-        showToast('Pocket a coin next to cover the Queen!');
+        showToast('Cover the Queen next shot!');
       } else if (summary.outcome === 'queen_returned') {
         showToast('Queen returned to center');
       } else if (summary.outcome === 'foul') {
@@ -1207,9 +1452,7 @@
       return;
     }
 
-    if (mode === 'ai' && match.turn === 1) {
-      scheduleAITurn();
-    }
+    if (mode === 'ai' && match.turn === 1) scheduleAITurn();
   }
 
   function scheduleAITurn() {
@@ -1218,23 +1461,26 @@
       aiTimer = null;
       if (mode !== 'ai' || match.phase !== 'aim' || match.turn !== 1) return;
       const shot = Engine.computeAIShot(match, 1, prefs.aiDiff);
-      aiSlideAnim = {
-        startX: match.striker.x,
-        targetX: shot.sx,
-        elapsed: 0,
-        duration: 0.95,
-        shot
-      };
+      aiSlideAnim = { startX: match.striker.x, targetX: shot.sx, elapsed: 0, duration: 0.95, shot };
     }, 650);
   }
 
-  // ---------- HUD & Modals ----------
+  // ---------- HUD & Tool Pills ----------
   function showToast(text) {
     const el = $('boardToast');
     el.textContent = text;
     el.classList.add('show');
     if (toastTimer) clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
+    toastTimer = setTimeout(() => el.classList.remove('show'), 2500);
+  }
+
+  function showSpeech(text) {
+    const el = $('speechBubble');
+    if (!el) return;
+    el.textContent = text;
+    el.classList.remove('hidden');
+    if (speechTimer) clearTimeout(speechTimer);
+    speechTimer = setTimeout(() => el.classList.add('hidden'), 3200);
   }
 
   function showEmojiBubble(emoji, seat) {
@@ -1252,9 +1498,8 @@
     const log = $('chatLog');
     const div = document.createElement('div');
     div.className = isSys ? 'chat-entry sys' : 'chat-entry';
-    if (isSys) {
-      div.textContent = text;
-    } else {
+    if (isSys) div.textContent = text;
+    else {
       const strong = document.createElement('strong');
       strong.textContent = `${name}:`;
       div.appendChild(strong);
@@ -1262,6 +1507,25 @@
     }
     log.appendChild(div);
     log.scrollTop = log.scrollHeight;
+  }
+
+  function renderCoinTray(elId, count, colorClass, hasQueen) {
+    const el = $(elId);
+    if (!el) return;
+    el.innerHTML = '';
+    const total = Math.min(9, Math.max(0, count || 0));
+    const shown = 5;
+    const filled = Math.round((total / 9) * shown);
+    for (let i = 0; i < shown; i++) {
+      const pip = document.createElement('span');
+      pip.className = 'tray-pip' + (i < filled ? ` filled-${colorClass}` : '');
+      el.appendChild(pip);
+    }
+    if (hasQueen) {
+      const q = document.createElement('span');
+      q.className = 'tray-pip filled-queen';
+      el.appendChild(q);
+    }
   }
 
   function renderTournamentBar() {
@@ -1275,13 +1539,9 @@
       const isDone = r.round < tournamentRound || (r.round === tournamentRound && match.phase === 'gameover' && match.winner === 0);
       const isActive = r.round === tournamentRound && !isDone;
       step.className = 'bracket-step' + (isDone ? ' done' : (isActive ? ' active' : ''));
-      const strong = document.createElement('strong');
-      strong.textContent = `${r.round}. ${r.title}`;
-      const sub = document.createElement('span');
-      sub.textContent = Engine.getArena(r.arenaId).name.split(' ')[0];
-      step.appendChild(strong);
-      step.appendChild(sub);
-      bar.appendChild(step);
+      const strong = document.createElement('strong'); strong.textContent = `${r.round}. ${r.title}`;
+      const sub = document.createElement('span'); sub.textContent = Engine.getArena(r.arenaId).name.split(' ')[0];
+      step.appendChild(strong); step.appendChild(sub); bar.appendChild(step);
     });
   }
 
@@ -1298,14 +1558,12 @@
 
   function updateHUD() {
     const arena = Engine.getArena(match.arenaId);
-    const ruleLabel = mode === 'challenge'
-      ? 'Trick Shot'
-      : (match.ruleMode === 'freestyle' ? 'Freestyle' : (match.ruleMode === 'disc' ? 'Disc Pool' : 'Classic'));
+    const ruleLabel = mode === 'challenge' ? 'Trick Shot' : (match.ruleMode === 'freestyle' ? 'Freestyle' : (match.ruleMode === 'disc' ? 'Disc Pool' : 'Classic'));
 
     $('arenaSubLabel').textContent = `${arena.name} · ${tournamentActive ? 'Royal Cup' : ruleLabel}`;
-    $('hudModeLabel').textContent = mode === 'challenge'
-      ? 'TRICK SHOT'
-      : (tournamentActive ? `CUP R${tournamentRound}` : (match.ruleMode === 'freestyle' ? 'FREESTYLE 120' : ruleLabel.toUpperCase()));
+    $('hudModeLabel').textContent = mode === 'challenge' ? 'TRICK SHOT' : (tournamentActive ? `ROYAL CUP R${tournamentRound}` : `${ruleLabel.toUpperCase()} ${prefs.view3D ? '3D' : '2D'}`);
+    if ($('hudArenaShort')) $('hudArenaShort').textContent = arena.name.toUpperCase();
+    if ($('hudPrizePill')) $('hudPrizePill').textContent = mode === 'challenge' ? '🎯 Puzzle Mode' : (tournamentActive ? `🏆 Cup Round ${tournamentRound}/3` : `🪙 Prize: ${activePrize.toLocaleString()}`);
 
     const qs = $('hudQueenStatus');
     qs.className = 'queen-status';
@@ -1313,59 +1571,47 @@
       const remW = match.pieces.filter((p) => p.kind === 'white' && p.state === 'active').length;
       const remQ = match.queen && match.queen.state === 'active' ? 1 : 0;
       qs.textContent = `${remW + remQ} target${remW + remQ === 1 ? '' : 's'} left`;
-    } else if (match.ruleMode === 'disc') {
-      qs.textContent = 'No Queen';
-    } else if (match.queenState === 'pending_cover') {
-      qs.textContent = `Cover Queen (P${match.queenOwner + 1})`;
-      qs.classList.add('pending');
-    } else if (match.queenState === 'covered') {
-      qs.textContent = `Queen: ${players[match.queenOwner] ? players[match.queenOwner].name : 'P' + (match.queenOwner + 1)}`;
-      qs.classList.add('covered');
-    } else {
-      qs.textContent = 'Queen on Board';
-    }
+    } else if (match.ruleMode === 'disc') qs.textContent = 'No Queen';
+    else if (match.queenState === 'pending_cover') { qs.textContent = `Cover Queen (P${match.queenOwner + 1})`; qs.classList.add('pending'); }
+    else if (match.queenState === 'covered') { qs.textContent = `Queen: ${(players[match.queenOwner] && players[match.queenOwner].name) || 'P' + (match.queenOwner + 1)}`; qs.classList.add('covered'); }
+    else qs.textContent = 'Queen on Board';
 
     $('nameP0').textContent = players[0] ? players[0].name : 'Player 1';
     $('nameP1').textContent = players[1] ? players[1].name : 'Waiting…';
     $('avatarP0').textContent = ((players[0] && players[0].name) || 'W').slice(0, 1).toUpperCase();
     $('avatarP1').textContent = ((players[1] && players[1].name) || 'B').slice(0, 1).toUpperCase();
-
     $('scoreP0').textContent = String(match.points[0]);
     $('scoreP1').textContent = String(match.points[1]);
+
+    const s0 = match.streaks ? (match.streaks[0] || 0) : 0;
+    const s1 = match.streaks ? (match.streaks[1] || 0) : 0;
+    if ($('streakP0')) { $('streakP0').classList.toggle('hidden', s0 < 2); $('streakP0').textContent = `🔥 ${s0}×`; }
+    if ($('streakP1')) { $('streakP1').classList.toggle('hidden', s1 < 2); $('streakP1').textContent = `🔥 ${s1}×`; }
+
+    renderCoinTray('trayP0', match.coinsPotted[0], 'white', match.queenState === 'covered' && match.queenOwner === 0);
+    renderCoinTray('trayP1', match.coinsPotted[1], 'black', match.queenState === 'covered' && match.queenOwner === 1);
 
     if (mode === 'challenge' && match.challenge) {
       const remW = match.pieces.filter((p) => p.kind === 'white' && p.state === 'active').length;
       const remQ = match.queen && match.queen.state === 'active' ? 1 : 0;
-      const cleared = Math.max(0, match.challenge.targetTotal - (remW + remQ));
-      $('roleP0').textContent = 'Targets';
-      $('roleP1').textContent = 'Par Shots';
-      $('coinsP0').textContent = `${cleared} / ${match.challenge.targetTotal}`;
+      $('roleP0').textContent = 'Targets'; $('roleP1').textContent = 'Goal';
+      $('coinsP0').textContent = `${Math.max(0, match.challenge.targetTotal - (remW + remQ))}/${match.challenge.targetTotal}`;
       $('coinsP1').textContent = `Par ${match.challenge.par}`;
     } else if (match.ruleMode === 'freestyle') {
-      $('roleP0').textContent = 'Target: 120 pts';
-      $('roleP1').textContent = 'Target: 120 pts';
-      $('coinsP0').textContent = `${match.coinsPotted[0]} potted`;
-      $('coinsP1').textContent = `${match.coinsPotted[1]} potted`;
+      $('roleP0').textContent = 'Goal 120'; $('roleP1').textContent = 'Goal 120';
+      $('coinsP0').textContent = `${match.coinsPotted[0]} pot`; $('coinsP1').textContent = `${match.coinsPotted[1]} pot`;
     } else {
-      $('roleP0').textContent = 'White Coins';
-      $('roleP1').textContent = 'Black Coins';
-      $('coinsP0').textContent = `${match.coinsPotted[0]} / 9`;
-      $('coinsP1').textContent = `${match.coinsPotted[1]} / 9`;
+      $('roleP0').textContent = 'White'; $('roleP1').textContent = 'Black';
+      $('coinsP0').textContent = `${match.coinsPotted[0]}/9`; $('coinsP1').textContent = `${match.coinsPotted[1]}/9`;
     }
 
     $('cardP0').classList.toggle('active', match.phase !== 'gameover' && match.turn === 0);
     $('cardP1').classList.toggle('active', match.phase !== 'gameover' && match.turn === 1);
 
     $('shotCountBadge').textContent = `Shot ${match.shotCount}`;
-    const playLabel = mode === 'challenge'
-      ? 'Trick-Shot Puzzle'
-      : (tournamentActive
-        ? `Royal Cup · R${tournamentRound}/3`
-        : (mode === 'ai'
-          ? `vs AI (${prefs.aiDiff.charAt(0).toUpperCase() + prefs.aiDiff.slice(1)})`
-          : (mode === 'local' ? 'Pass & Play (2P)' : (mode === 'spectator' ? 'Spectating' : 'Online Live'))));
-    $('metaPlayMode').textContent = playLabel;
+    $('metaPlayMode').textContent = mode === 'challenge' ? 'Trick Shot' : (tournamentActive ? `Royal Cup R${tournamentRound}/3` : (mode === 'ai' ? `vs AI (${prefs.aiDiff})` : (mode === 'local' ? 'Pass & Play' : (mode === 'spectator' ? 'Spectating' : 'Online Live'))));
     $('metaArena').textContent = arena.name;
+    if ($('metaCamera')) $('metaCamera').textContent = prefs.view3D ? '3D Royal' : '2D Top';
     $('metaX2').textContent = match.x2Pocket >= 0 ? `Corner ${match.x2Pocket + 1}` : 'Off';
     $('metaWatchers').textContent = String(watchCount);
     const maxStars = (Engine.TRICK_SHOTS || []).length * 3;
@@ -1375,32 +1621,41 @@
 
     const isNetMatch = (mode === 'online' || mode === 'spectator') && roomCode;
     $('roomCodeContainer').classList.toggle('hidden', !isNetMatch);
-    $('roomCodeText').textContent = roomCode || '—';
+    $('roomCodeText').textContent = activeOtp ? `OTP ${formatOtp(activeOtp)} · ${roomCode}` : (roomCode || '—');
     $('metaRttRow').classList.toggle('hidden', !wsOpen || rttMs === null);
     if (rttMs !== null) $('metaRtt').textContent = `${rttMs} ms`;
 
-    // Slider & hint
     const canShoot = canLocalControl();
     strikerSlider.disabled = !canShoot;
-    if (match.striker) {
-      strikerSlider.value = String(flipView ? -match.striker.x : match.striker.x);
+    if ($('btnStrikeNow')) $('btnStrikeNow').disabled = !canShoot;
+    if (match.striker) strikerSlider.value = String(flipView ? -match.striker.x : match.striker.x);
+
+    // Tool pills state
+    if ($('btnToggle3D')) {
+      $('btnToggle3D').textContent = prefs.view3D ? '🎥 3D' : '🗺️ 2D';
+      $('btnToggle3D').classList.toggle('active', prefs.view3D);
+    }
+    if ($('btnBankAim')) $('btnBankAim').classList.toggle('active', prefs.bankAim);
+    if ($('btnPowerShot')) {
+      const canBoost = mode !== 'online' && mode !== 'spectator' && powerCharges > 0;
+      $('btnPowerShot').disabled = !canBoost;
+      $('btnPowerShot').classList.toggle('boost-active', powerArmed && canBoost);
+      if ($('powerChargeBadge')) $('powerChargeBadge').textContent = String(powerCharges);
+    }
+    if ($('btnUndoShot')) {
+      $('btnUndoShot').disabled = !undoStack || (mode !== 'ai' && mode !== 'challenge');
     }
 
-    if (match.phase === 'gameover') {
-      $('turnHint').textContent = mode === 'challenge' ? 'Challenge finished' : 'Match finished';
-    } else if (match.phase === 'simulating') {
-      $('turnHint').textContent = 'Coins in motion…';
-    } else if (mode === 'spectator') {
-      $('turnHint').textContent = `Watching P${match.turn + 1}'s turn`;
-    } else if (canShoot) {
-      $('turnHint').textContent = mode === 'challenge' ? `Shot ${match.shotCount + 1} of ${match.challenge.maxShots} — aim!` : 'Drag striker back to shoot';
-    } else {
-      $('turnHint').textContent = mode === 'ai' ? 'AI is lining up shot…' : 'Opponent’s turn…';
-    }
+    if (match.phase === 'gameover') $('turnHint').textContent = 'Finished';
+    else if (match.phase === 'simulating') $('turnHint').textContent = 'Coins moving…';
+    else if (mode === 'spectator') $('turnHint').textContent = `Watching P${match.turn + 1}`;
+    else if (canShoot) $('turnHint').textContent = powerArmed ? '⚡ Power Shot Ready!' : 'Drag to Aim • Release to Strike';
+    else $('turnHint').textContent = mode === 'ai' ? 'AI lining up…' : 'Opponent turn…';
 
     $('btnLeaveOrForfeit').textContent = mode === 'online' ? 'Forfeit' : 'Lobby';
     $('btnQuickRestart').disabled = mode === 'online' || mode === 'spectator';
 
+    updateTurnTimerUI();
     renderTournamentBar();
     renderChallengeBar();
   }
@@ -1418,17 +1673,10 @@
       const stars = match.challengeStars || 0;
       crestEl.textContent = won ? '🎯' : '💪';
       $('victoryTitle').textContent = won ? `${match.challenge.name} Cleared!` : 'Out of Shots';
-      if (won) {
-        starsEl.textContent = '★'.repeat(stars) + '☆'.repeat(3 - stars);
-        starsEl.classList.remove('hidden');
-      }
-      $('victorySub').textContent = won
-        ? `Solved in ${match.shotCount} shot${match.shotCount === 1 ? '' : 's'} (Par ${match.challenge.par}).`
-        : `Cleared targets within ${match.challenge.maxShots} shots to pass.`;
-      $('vicName0').textContent = 'Shots Used';
-      $('vicName1').textContent = 'Par Goal';
-      $('vicScore0').textContent = String(match.shotCount);
-      $('vicScore1').textContent = String(match.challenge.par);
+      if (won) { starsEl.textContent = '★'.repeat(stars) + '☆'.repeat(3 - stars); starsEl.classList.remove('hidden'); }
+      $('victorySub').textContent = won ? `Solved in ${match.shotCount} shot${match.shotCount === 1 ? '' : 's'} (Par ${match.challenge.par}).` : `Clear within ${match.challenge.maxShots} shots to pass.`;
+      $('vicName0').textContent = 'Shots Used'; $('vicName1').textContent = 'Par Goal';
+      $('vicScore0').textContent = String(match.shotCount); $('vicScore1').textContent = String(match.challenge.par);
       const idx = Engine.TRICK_SHOTS.findIndex((c) => c.id === activeChallengeId);
       const hasNext = won && idx >= 0 && idx < Engine.TRICK_SHOTS.length - 1;
       $('btnRematch').textContent = hasNext ? 'Next Challenge →' : 'Retry Challenge';
@@ -1440,7 +1688,7 @@
         const nextInfo = Engine.TOURNAMENT_ROUNDS[tournamentRound];
         crestEl.textContent = '🏅';
         $('victoryTitle').textContent = `${rInfo.title} Won!`;
-        $('victorySub').textContent = `Defeated ${rInfo.opponent}. Next: ${nextInfo.title} in ${Engine.getArena(nextInfo.arenaId).name}.`;
+        $('victorySub').textContent = `Defeated ${rInfo.opponent}. Next: ${nextInfo.title}.`;
         $('btnRematch').textContent = `Advance to ${nextInfo.title} →`;
         $('btnRematch').dataset.action = 'next-round';
       } else if (won) {
@@ -1452,219 +1700,376 @@
       } else {
         crestEl.textContent = '⚔️';
         $('victoryTitle').textContent = `Eliminated in ${rInfo.title}`;
-        $('victorySub').textContent = `${rInfo.opponent} advances. Retry the ${rInfo.title}!`;
+        $('victorySub').textContent = `${rInfo.opponent} advances. Retry the round!`;
         $('btnRematch').textContent = 'Retry Round';
         $('btnRematch').dataset.action = 'retry-round';
       }
-      $('vicName0').textContent = players[0] ? players[0].name : 'You';
-      $('vicName1').textContent = players[1] ? players[1].name : 'AI';
-      $('vicScore0').textContent = String(match.points[0]);
-      $('vicScore1').textContent = String(match.points[1]);
+      $('vicName0').textContent = players[0].name; $('vicName1').textContent = players[1].name;
+      $('vicScore0').textContent = String(match.points[0]); $('vicScore1').textContent = String(match.points[1]);
     } else {
       const wName = (players[winner] && players[winner].name) || `Player ${winner + 1}`;
-      $('victoryTitle').textContent = mode === 'spectator'
-        ? `${wName} Wins!`
-        : (mode === 'online'
-          ? (winner === mySeat ? 'Victory! You Won!' : `${wName} Wins`)
-          : `${wName} Wins!`);
-      $('victorySub').textContent = match.ruleMode === 'freestyle'
-        ? `First to ${Engine.FREESTYLE_TARGET} points in ${match.shotCount} shots.`
-        : `Cleared all coins in ${match.shotCount} shots.`;
-      $('vicName0').textContent = players[0] ? players[0].name : 'White';
-      $('vicName1').textContent = players[1] ? players[1].name : 'Black';
-      $('vicScore0').textContent = String(match.points[0]);
-      $('vicScore1').textContent = String(match.points[1]);
+      $('victoryTitle').textContent = mode === 'online' ? (winner === mySeat ? 'Victory! You Won!' : `${wName} Wins`) : `${wName} Wins!`;
+      $('victorySub').textContent = `Finished in ${match.shotCount} shots.`;
+      $('vicName0').textContent = players[0].name; $('vicName1').textContent = players[1].name;
+      $('vicScore0').textContent = String(match.points[0]); $('vicScore1').textContent = String(match.points[1]);
       $('btnRematch').textContent = mode === 'online' ? 'Request Rematch' : 'Play Again';
       $('btnRematch').dataset.action = 'rematch';
     }
     $('victoryModal').classList.remove('hidden');
   }
 
-  // ---------- Start Local / AI / Tournament / Trick-Shot Matches ----------
-  function startLocalMatch(newMode) {
-    if (aiTimer) clearTimeout(aiTimer);
-    aiSlideAnim = null;
-    remoteAim = null;
-    if (mode === 'online' || mode === 'spectator') {
-      wsSend({ type: 'ROOM_LEAVE' });
+  // ---------- Friend-Sharing Suite (QR + WhatsApp + Score Card PNG) ----------
+  function getShareText(tab) {
+    const pName = (prefs.name || 'Champion').trim();
+    const maxStars = (Engine.TRICK_SHOTS || []).length * 3;
+    const totalStars = getTotalChallengeStars();
+    if (tab === 'room' && roomCode) {
+      const otpLine = activeOtp ? `Game OTP: ${formatOtp(activeOtp)}\n` : '';
+      const qParam = activeOtp ? `?otp=${activeOtp}` : `?join=${roomCode}`;
+      const joinLink = (!IS_ANDROID_APP && location.protocol.startsWith('http'))
+        ? `${location.origin}${location.pathname}${qParam}`
+        : `Code: ${roomCode}`;
+      return `👑 Join my Carrom King 3D match!\n${otpLine}Room Code: ${roomCode}\n${joinLink}\nDownload Android APK: ${APK_RELEASE_URL}`;
     }
-    tournamentActive = false;
-    tournamentRound = 0;
-    activeChallengeId = null;
-    mode = newMode;
-    flipView = false;
-    mySeat = 0;
-    roomCode = null;
-    reconnectToken = null;
-    watchCount = 0;
+    return `👑 Play Carrom King 3D with me!\n${pName} · ${progress.cupsWon} 🏆 Cups · ${totalStars}/${maxStars} ★ Stars\nDownload Free Offline Android APK (v1.1):\n${APK_RELEASE_URL}`;
+  }
 
-    const cleanName = ($('playerNameInput').value || prefs.name || 'Champion').trim().slice(0, 20) || 'Champion';
-    prefs.name = cleanName;
-    savePrefs();
+  function getShareQrUrl(tab) {
+    if (tab === 'room' && roomCode) {
+      if (!IS_ANDROID_APP && location.protocol.startsWith('http')) {
+        return `${location.origin}${location.pathname}${activeOtp ? `?otp=${activeOtp}` : `?join=${roomCode}`}`;
+      }
+      return APK_RELEASE_URL;
+    }
+    return APK_RELEASE_URL;
+  }
 
-    players = newMode === 'ai'
-      ? [
-          { name: cleanName, strikerSkin: prefs.strikerSkin, avatar: 0 },
-          { name: `AI ${prefs.aiDiff.charAt(0).toUpperCase() + prefs.aiDiff.slice(1)}`, strikerSkin: 'obsidian', avatar: 1 }
-        ]
-      : [
-          { name: `${cleanName} (W)`, strikerSkin: prefs.strikerSkin, avatar: 0 },
-          { name: 'Player 2 (B)', strikerSkin: 'emerald', avatar: 1 }
-        ];
+  function renderShareModal(tab) {
+    activeShareTab = tab || (roomCode ? 'room' : 'apk');
+    $('tabShareApk').classList.toggle('active', activeShareTab === 'apk');
+    $('tabShareRoom').classList.toggle('active', activeShareTab === 'room');
+    $('shareMessageBox').value = getShareText(activeShareTab);
+    $('shareQrCaption').textContent = (activeShareTab === 'room' && roomCode)
+      ? (activeOtp ? `Scan OTP ${formatOtp(activeOtp)}` : `Scan to Join ${roomCode}`)
+      : 'Scan to Download APK v1.1';
+    if (QR) {
+      QR.draw($('shareQrCanvas'), getShareQrUrl(activeShareTab), { size: 220, fg: '#2b160b', bg: '#fbf4e6', quiet: 3 });
+    }
+  }
 
-    match = new Engine.CarromMatch({
-      ruleMode: prefs.ruleMode,
-      arenaId: prefs.arenaId,
-      x2Pocket: Math.floor(Math.random() * 4)
+  function openShareModal(preferredTab) {
+    renderShareModal(preferredTab || (roomCode ? 'room' : 'apk'));
+    $('shareModal').classList.remove('hidden');
+  }
+
+  function generateAndShareScoreCard() {
+    const c = document.createElement('canvas');
+    c.width = 800; c.height = 480;
+    const g = c.getContext('2d');
+
+    const bg = g.createLinearGradient(0, 0, 800, 480);
+    bg.addColorStop(0, '#3e2315'); bg.addColorStop(0.5, '#24140c'); bg.addColorStop(1, '#120a06');
+    g.fillStyle = bg; g.fillRect(0, 0, 800, 480);
+    g.strokeStyle = '#e6ba5e'; g.lineWidth = 8; g.strokeRect(18, 18, 764, 444);
+    g.strokeStyle = 'rgba(247, 217, 140, 0.35)'; g.lineWidth = 2; g.strokeRect(30, 30, 740, 420);
+
+    // Header crown & title
+    g.fillStyle = '#ffe18f'; g.font = 'bold 42px Georgia, serif'; g.textAlign = 'left';
+    g.fillText('👑 Carrom King 3D', 58, 96);
+    g.fillStyle = '#cab89c'; g.font = '20px sans-serif';
+    g.fillText(`${Engine.getArena(match.arenaId).name} · ${mode === 'challenge' ? 'Trick Shot' : match.ruleMode.toUpperCase()}`, 62, 130);
+
+    // Score card box
+    g.fillStyle = 'rgba(18, 11, 7, 0.65)';
+    g.fillRect(58, 165, 450, 175);
+    g.strokeStyle = '#c79739'; g.lineWidth = 2; g.strokeRect(58, 165, 450, 175);
+
+    g.fillStyle = '#fff3d6'; g.font = 'bold 28px Georgia, serif';
+    g.fillText(players[0] ? players[0].name : 'Champion', 82, 215);
+    g.fillStyle = '#ffe28c'; g.font = 'bold 54px Georgia, serif';
+    g.fillText(String(match.points[0]), 82, 282);
+
+    g.fillStyle = '#cab89c'; g.font = 'bold 24px sans-serif'; g.textAlign = 'center';
+    g.fillText('VS', 252, 260);
+
+    g.fillStyle = '#fff3d6'; g.font = 'bold 24px Georgia, serif'; g.textAlign = 'right';
+    g.fillText(players[1] ? players[1].name : 'Opponent', 484, 215);
+    g.fillStyle = '#ff9d8c'; g.font = 'bold 48px Georgia, serif';
+    g.fillText(String(match.points[1]), 484, 282);
+
+    g.textAlign = 'left'; g.fillStyle = '#e6c57a'; g.font = 'bold 19px sans-serif';
+    g.fillText(`🏆 Cups: ${progress.cupsWon}    ★ Stars: ${getTotalChallengeStars()}/${Engine.TRICK_SHOTS.length * 3}    Wins: ${progress.matchesWon}`, 62, 386);
+    g.fillStyle = '#c4b196'; g.font = '15px sans-serif';
+    g.fillText('Scan QR to play Carrom King 3D v1.1 on Android!', 62, 420);
+
+    // Embedded scannable QR code
+    if (QR) {
+      const qrC = document.createElement('canvas');
+      QR.draw(qrC, getShareQrUrl(activeShareTab), { size: 200, fg: '#2b160b', bg: '#fbf4e6', quiet: 3 });
+      g.fillStyle = '#fbf4e6'; g.fillRect(542, 130, 200, 200);
+      g.drawImage(qrC, 542, 130);
+      g.fillStyle = '#ffe18f'; g.font = 'bold 15px sans-serif'; g.textAlign = 'center';
+      g.fillText(activeShareTab === 'room' && roomCode ? (activeOtp ? `OTP: ${formatOtp(activeOtp)}` : `JOIN: ${roomCode}`) : 'GET APK v1.1', 642, 355);
+    }
+
+    const dataUrl = c.toDataURL('image/png');
+    const caption = getShareText(activeShareTab);
+    if (window.AndroidBridge && typeof window.AndroidBridge.shareImageDataUrl === 'function') {
+      try {
+        window.AndroidBridge.shareImageDataUrl(dataUrl, caption);
+        showToast('Opening Android Share Sheet…');
+        return;
+      } catch (_) {}
+    }
+    const a = document.createElement('a');
+    a.href = dataUrl;
+    a.download = `carrom-king-card-${Date.now()}.png`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    showToast('Score Card PNG saved!');
+  }
+
+  function extractRoomCode(raw) {
+    const up = String(raw || '').toUpperCase();
+    const m = up.match(/\bCK[A-Z0-9]{4}\b/);
+    return m ? m[0] : up.trim().slice(0, 10);
+  }
+
+  function formatOtp(otp) {
+    const digits = String(otp || '').replace(/\D/g, '').slice(0, 6);
+    return digits.length === 6 ? `${digits.slice(0, 3)} ${digits.slice(3)}` : digits;
+  }
+
+  function extractOtpCode(raw) {
+    const s = String(raw || '');
+    const m = s.match(/\b(\d{6})\b/);
+    if (m) return m[1];
+    const compact = s.replace(/[\s-]/g, '');
+    const m2 = compact.match(/(\d{6})/);
+    return m2 ? m2[1] : '';
+  }
+
+  function getAdminOtpQrUrl(pass) {
+    if (!pass) return APK_RELEASE_URL;
+    if (!IS_ANDROID_APP && location.protocol.startsWith('http')) {
+      return `${location.origin}${location.pathname}?otp=${pass.otp}`;
+    }
+    return APK_RELEASE_URL;
+  }
+
+  function getAdminOtpInviteText(pass) {
+    if (!pass) return '';
+    const arenaName = Engine.getArena(pass.arenaId).name;
+    const ruleLabel = pass.ruleMode === 'freestyle' ? 'Freestyle' : (pass.ruleMode === 'disc' ? 'Disc Pool' : 'Classic');
+    const minsLeft = Math.max(1, Math.round((pass.expiresAt - Date.now()) / 60000));
+    const linkLine = (!IS_ANDROID_APP && location.protocol.startsWith('http'))
+      ? `${location.origin}${location.pathname}?otp=${pass.otp}\n`
+      : '';
+    return `🔐 Carrom King 3D — Online Multiplayer OTP\nGame OTP: ${formatOtp(pass.otp)} (Room: ${pass.code})\n${arenaName} · ${ruleLabel} · Prize ${Number(pass.prize || 2000).toLocaleString()}\nValid for ~${minsLeft} min\n${linkLine}APK v1.1: ${APK_RELEASE_URL}`;
+  }
+
+  function updateAdminServerRow() {
+    const row = $('adminLanRow');
+    if (!row) return;
+    row.classList.toggle('hidden', !IS_ANDROID_APP && wsOpen);
+    if ($('adminLanInput') && !$('adminLanInput').value) {
+      $('adminLanInput').value = customWsUrl || '';
+    }
+  }
+
+  function renderAdminOtpCard(pass) {
+    selectedAdminPass = pass || null;
+    const card = $('adminLatestOtpCard');
+    if (!card) return;
+    if (!pass) {
+      card.classList.add('hidden');
+      return;
+    }
+    card.classList.remove('hidden');
+    const arenaName = Engine.getArena(pass.arenaId).name.split(' ')[0];
+    const minsLeft = Math.max(0, Math.round((pass.expiresAt - Date.now()) / 60000));
+    $('adminOtpDisplay').textContent = formatOtp(pass.otp);
+    $('adminOtpRoomBadge').textContent = pass.code;
+    $('adminOtpMeta').textContent = `${arenaName} · ${pass.ruleMode} · Prize ${Number(pass.prize || 2000).toLocaleString()} · ${pass.seatsFilled || 0}/2 · ${pass.status.toUpperCase()}${pass.status === 'active' ? ` (${minsLeft}m)` : ''}`;
+    $('adminOtpMsgBox').value = getAdminOtpInviteText(pass);
+    $('adminOtpQrCaption').textContent = `Scan OTP ${formatOtp(pass.otp)}`;
+    if (QR) {
+      QR.draw($('adminOtpQrCanvas'), getAdminOtpQrUrl(pass), { size: 180, fg: '#2b160b', bg: '#fbf4e6', quiet: 3 });
+    }
+  }
+
+  function renderAdminOtpList() {
+    const listEl = $('adminOtpList');
+    if (!listEl) return;
+    if (!adminPasses || !adminPasses.length) {
+      listEl.innerHTML = '<div style="font-size:0.76rem;color:var(--ivory-muted);font-style:italic;">No OTP passes created yet.</div>';
+      return;
+    }
+    listEl.innerHTML = '';
+    adminPasses.forEach((p) => {
+      const item = document.createElement('div');
+      item.className = 'admin-pass-item';
+      const arenaShort = Engine.getArena(p.arenaId).name.split(' ')[0];
+      const names = (p.playerNames && p.playerNames.length) ? ` (${p.playerNames.join(' vs ')})` : '';
+      const main = document.createElement('div');
+      main.className = 'admin-pass-main';
+      main.innerHTML = `
+        <div class="admin-pass-code">
+          <span>${escapeHtml(formatOtp(p.otp))}</span>
+          <span style="font-size:0.72rem;color:var(--ivory-muted);">${escapeHtml(p.code)}</span>
+          <span class="otp-status-badge ${escapeHtml(p.status)}">${escapeHtml(p.status)}</span>
+        </div>
+        <div class="admin-pass-sub">${escapeHtml(arenaShort)} · ${escapeHtml(p.ruleMode)} · ${p.seatsFilled || 0}/2${escapeHtml(names)} · Uses ${p.uses || 0}</div>
+      `;
+      const actions = document.createElement('div');
+      actions.className = 'admin-pass-actions';
+
+      const btnShare = document.createElement('button');
+      btnShare.type = 'button';
+      btnShare.className = 'btn btn-share btn-xs';
+      btnShare.textContent = 'Share';
+      btnShare.addEventListener('click', () => renderAdminOtpCard(p));
+      actions.appendChild(btnShare);
+
+      if (p.status === 'active') {
+        const btnRevoke = document.createElement('button');
+        btnRevoke.type = 'button';
+        btnRevoke.className = 'btn btn-danger btn-xs';
+        btnRevoke.textContent = 'Revoke';
+        btnRevoke.addEventListener('click', () => {
+          wsSend({ type: 'ADMIN_REVOKE_OTP', otp: p.otp });
+        });
+        actions.appendChild(btnRevoke);
+      }
+      item.appendChild(main);
+      item.appendChild(actions);
+      listEl.appendChild(item);
     });
-    particles.length = 0;
-    dropAnims.length = 0;
-    floatTexts.length = 0;
-    boardCacheKey = '';
+  }
 
+  function setAdminViewUnlocked(unlocked) {
+    isAdminAuthed = !!unlocked;
+    if ($('adminLockView')) $('adminLockView').classList.toggle('hidden', isAdminAuthed);
+    if ($('adminDashView')) $('adminDashView').classList.toggle('hidden', !isAdminAuthed);
+  }
+
+  function openAdminModal() {
+    updateAdminServerRow();
+    setAdminViewUnlocked(isAdminAuthed && wsOpen);
     $('lobbyModal').classList.add('hidden');
-    $('victoryModal').classList.add('hidden');
+    $('adminModal').classList.remove('hidden');
+    if (isAdminAuthed && wsOpen) {
+      wsSend({ type: 'ADMIN_LIST_OTPS' });
+    }
+  }
+
+  // ---------- Start Matches ----------
+  function resetMatchState() {
+    if (aiTimer) clearTimeout(aiTimer);
+    aiSlideAnim = null; remoteAim = null; lockedAim = null;
+    undoStack = null; powerCharges = 1; powerArmed = false;
+    turnTimerSec = 30; turnTimerAcc = 0; shotWasBoost = false;
+    trails.clear(); particles.length = 0; dropAnims.length = 0; floatTexts.length = 0;
+    boardCacheKey = '';
+  }
+
+  function startLocalMatch(newMode) {
+    if (mode === 'online' || mode === 'spectator') wsSend({ type: 'ROOM_LEAVE' });
+    resetMatchState();
+    tournamentActive = false; tournamentRound = 0; activeChallengeId = null;
+    mode = newMode; flipView = false; mySeat = 0; roomCode = null; activeOtp = null; activePrize = 2000; reconnectToken = null; watchCount = 0;
+    const cleanName = ($('playerNameInput').value || prefs.name || 'Champion').trim().slice(0, 20) || 'Champion';
+    prefs.name = cleanName; savePrefs();
+    players = newMode === 'ai'
+      ? [{ name: cleanName, strikerSkin: prefs.strikerSkin, avatar: 0 }, { name: `AI ${prefs.aiDiff.charAt(0).toUpperCase() + prefs.aiDiff.slice(1)}`, strikerSkin: 'obsidian', avatar: 1 }]
+      : [{ name: `${cleanName} (W)`, strikerSkin: prefs.strikerSkin, avatar: 0 }, { name: 'Player 2 (B)', strikerSkin: 'emerald', avatar: 1 }];
+    match = new Engine.CarromMatch({ ruleMode: prefs.ruleMode, arenaId: prefs.arenaId, x2Pocket: Math.floor(Math.random() * 4) });
+    $('lobbyModal').classList.add('hidden'); $('victoryModal').classList.add('hidden');
     updateHUD();
+    showSpeech('Good luck! 🤝');
     showToast(`${Engine.getArena(prefs.arenaId).name} — Break!`);
     addChatLine('', `Started ${prefs.ruleMode.toUpperCase()} match (${newMode === 'ai' ? 'vs AI' : 'Pass & Play'}).`, true);
   }
 
   function startTournament(roundNum) {
-    if (aiTimer) clearTimeout(aiTimer);
-    aiSlideAnim = null;
-    remoteAim = null;
     if (mode === 'online' || mode === 'spectator') wsSend({ type: 'ROOM_LEAVE' });
-
+    resetMatchState();
     const rIdx = Math.max(1, Math.min(Engine.TOURNAMENT_ROUNDS.length, roundNum || 1)) - 1;
     const rInfo = Engine.TOURNAMENT_ROUNDS[rIdx];
-
-    tournamentActive = true;
-    tournamentRound = rInfo.round;
-    activeChallengeId = null;
-    mode = 'ai';
-    flipView = false;
-    mySeat = 0;
-    roomCode = null;
-    watchCount = 0;
-
-    prefs.aiDiff = rInfo.diff;
-    prefs.arenaId = rInfo.arenaId;
+    tournamentActive = true; tournamentRound = rInfo.round; activeChallengeId = null;
+    mode = 'ai'; flipView = false; mySeat = 0; roomCode = null; activeOtp = null; activePrize = 2000; watchCount = 0;
+    prefs.aiDiff = rInfo.diff; prefs.arenaId = rInfo.arenaId;
     const cleanName = ($('playerNameInput').value || prefs.name || 'Champion').trim().slice(0, 20) || 'Champion';
-    prefs.name = cleanName;
-    savePrefs();
-
-    players = [
-      { name: cleanName, strikerSkin: prefs.strikerSkin, avatar: 0 },
-      { name: rInfo.opponent, strikerSkin: rInfo.round === 3 ? 'crimson' : 'obsidian', avatar: 1 }
-    ];
-    match = new Engine.CarromMatch({
-      ruleMode: rInfo.ruleMode,
-      arenaId: rInfo.arenaId,
-      x2Pocket: Math.floor(Math.random() * 4)
-    });
-    particles.length = 0;
-    dropAnims.length = 0;
-    floatTexts.length = 0;
-    boardCacheKey = '';
-
-    $('lobbyModal').classList.add('hidden');
-    $('victoryModal').classList.add('hidden');
+    prefs.name = cleanName; savePrefs();
+    players = [{ name: cleanName, strikerSkin: prefs.strikerSkin, avatar: 0 }, { name: rInfo.opponent, strikerSkin: rInfo.round === 3 ? 'crimson' : 'obsidian', avatar: 1 }];
+    match = new Engine.CarromMatch({ ruleMode: rInfo.ruleMode, arenaId: rInfo.arenaId, x2Pocket: Math.floor(Math.random() * 4) });
+    $('lobbyModal').classList.add('hidden'); $('victoryModal').classList.add('hidden');
     updateHUD();
     showToast(`Royal Cup ${rInfo.title} — ${Engine.getArena(rInfo.arenaId).name}`);
-    addChatLine('', `🏆 Royal Cup Round ${rInfo.round}: vs ${rInfo.opponent} (${rInfo.title}).`, true);
+    addChatLine('', `🏆 Royal Cup R${rInfo.round}: vs ${rInfo.opponent}.`, true);
   }
 
   function startChallenge(challengeId) {
-    if (aiTimer) clearTimeout(aiTimer);
-    aiSlideAnim = null;
-    remoteAim = null;
     if (mode === 'online' || mode === 'spectator') wsSend({ type: 'ROOM_LEAVE' });
-
-    tournamentActive = false;
-    tournamentRound = 0;
-    activeChallengeId = challengeId;
-    mode = 'challenge';
-    flipView = false;
-    mySeat = 0;
-    roomCode = null;
-    watchCount = 0;
-
+    resetMatchState();
+    tournamentActive = false; tournamentRound = 0; activeChallengeId = challengeId;
+    mode = 'challenge'; flipView = false; mySeat = 0; roomCode = null; activeOtp = null; activePrize = 2000; watchCount = 0;
     const cleanName = ($('playerNameInput').value || prefs.name || 'Champion').trim().slice(0, 20) || 'Champion';
-    prefs.name = cleanName;
-    savePrefs();
-
+    prefs.name = cleanName; savePrefs();
     match = Engine.createTrickShotMatch(challengeId);
-    players = [
-      { name: cleanName, strikerSkin: prefs.strikerSkin, avatar: 0 },
-      { name: `Par ${match.challenge.par}`, strikerSkin: 'ivory', avatar: 1 }
-    ];
-    particles.length = 0;
-    dropAnims.length = 0;
-    floatTexts.length = 0;
-    boardCacheKey = '';
-
-    $('lobbyModal').classList.add('hidden');
-    $('victoryModal').classList.add('hidden');
+    players = [{ name: cleanName, strikerSkin: prefs.strikerSkin, avatar: 0 }, { name: `Par ${match.challenge.par}`, strikerSkin: 'ivory', avatar: 1 }];
+    $('lobbyModal').classList.add('hidden'); $('victoryModal').classList.add('hidden');
     updateHUD();
     showToast(`${match.challenge.name} — Par ${match.challenge.par}`);
-    addChatLine('', `🎯 Trick Shot: ${match.challenge.name}. ${match.challenge.description}`, true);
   }
 
   // ---------- WebSocket Multiplayer ----------
   function getTargetWsUrl() {
     if (customWsUrl && /^wss?:\/\//i.test(customWsUrl)) return customWsUrl;
     if (IS_ANDROID_APP) return null;
-    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    return `${proto}//${location.host}/ws`;
+    return `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/ws`;
   }
 
   function connectWS(overrideUrl) {
     if (overrideUrl) {
-      customWsUrl = overrideUrl.trim();
-      prefs.lanServerUrl = customWsUrl;
-      savePrefs();
+      customWsUrl = overrideUrl.trim(); prefs.lanServerUrl = customWsUrl; savePrefs();
       if (ws) { try { ws.close(); } catch (_) {} ws = null; }
     }
     const url = getTargetWsUrl();
-    if (!url) {
-      $('netStatusDot').classList.remove('online');
-      $('netStatusText').textContent = 'Offline App';
-      return;
-    }
+    if (!url) { $('netStatusDot').classList.remove('online'); $('netStatusText').textContent = 'Offline App'; return; }
     if (ws && (ws.readyState === WebSocket.CONNECTING || ws.readyState === WebSocket.OPEN)) return;
-    try {
-      ws = new WebSocket(url);
-    } catch (_) {
-      return;
-    }
+    try { ws = new WebSocket(url); } catch (_) { return; }
 
     ws.addEventListener('open', () => {
       wsOpen = true;
       $('netStatusDot').classList.add('online');
-      $('netStatusText').textContent = IS_ANDROID_APP ? 'LAN Connected' : 'Server Online';
-      wsSend({
-        type: 'HELLO',
-        name: prefs.name,
-        avatar: 0,
-        lvl: 12,
-        strikerSkin: prefs.strikerSkin
-      });
+      $('netStatusText').textContent = IS_ANDROID_APP ? 'LAN Online' : 'Server Online';
+      updateAdminServerRow();
+      wsSend({ type: 'HELLO', name: prefs.name, avatar: 0, lvl: 12, strikerSkin: prefs.strikerSkin });
       if (pingTimer) clearInterval(pingTimer);
-      pingTimer = setInterval(() => {
-        if (wsOpen) wsSend({ type: 'PING', t: Date.now() });
-      }, 4500);
+      pingTimer = setInterval(() => { if (wsOpen) wsSend({ type: 'PING', t: Date.now() }); }, 4500);
       wsSend({ type: 'PING', t: Date.now() });
+      if (pendingDeepOtp) {
+        const otp = pendingDeepOtp; pendingDeepOtp = null;
+        wsSend({ type: 'OTP_JOIN', otp });
+        showToast(`Joining OTP ${formatOtp(otp)}…`);
+      } else if (pendingDeepJoin) {
+        const c = pendingDeepJoin; pendingDeepJoin = null;
+        wsSend({ type: 'ROOM_JOIN', code: c });
+        showToast(`Joining room ${c}…`);
+      }
       updateHUD();
     });
 
     ws.addEventListener('message', (ev) => {
-      let msg;
-      try { msg = JSON.parse(ev.data); } catch (_) { return; }
-      handleWSMessage(msg);
+      try { handleWSMessage(JSON.parse(ev.data)); } catch (_) {}
     });
 
     ws.addEventListener('close', () => {
       wsOpen = false;
+      setAdminViewUnlocked(false);
+      updateAdminServerRow();
       $('netStatusDot').classList.remove('online');
       $('netStatusText').textContent = IS_ANDROID_APP ? 'Offline App' : 'Offline Play';
       if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
@@ -1673,253 +2078,203 @@
     });
   }
 
-  function wsSend(obj) {
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify(obj));
-    }
-  }
+  function wsSend(obj) { if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj)); }
 
   function handleWSMessage(msg) {
     switch (msg.type) {
-      case 'PONG': {
+      case 'PONG':
         if (typeof msg.t === 'number') {
           rttMs = Math.max(1, Date.now() - msg.t);
-          $('metaRttRow').classList.remove('hidden');
-          $('metaRtt').textContent = `${rttMs} ms`;
+          $('metaRttRow').classList.remove('hidden'); $('metaRtt').textContent = `${rttMs} ms`;
         }
         break;
-      }
-
-      case 'ROOM_CREATED': {
+      case 'ROOM_CREATED':
+        roomCode = msg.code; activeOtp = null; activePrize = 2000; reconnectToken = msg.reconnectToken; mySeat = 0; mode = 'online';
+        tournamentActive = false; activeChallengeId = null; flipView = false;
+        $('lobbyModal').classList.add('hidden');
+        addChatLine('', `Private room ${roomCode} created! Tap Invite to share.`, true);
+        openShareModal('room');
+        updateHUD();
+        break;
+      case 'ADMIN_AUTH_OK':
+        adminPasses = msg.passes || [];
+        setAdminViewUnlocked(true);
+        if ($('adminPinInput')) $('adminPinInput').value = '';
+        if ($('adminStatsText')) $('adminStatsText').innerHTML = `Online: <strong>${msg.onlinePlayers || 0}</strong> · Rooms: <strong>${msg.activeRooms || 0}</strong>`;
+        renderAdminOtpList();
+        showToast('🔐 Admin unlocked!');
+        break;
+      case 'ADMIN_PIN_UPDATED':
+        if ($('adminNewPinInput')) $('adminNewPinInput').value = '';
+        showToast(msg.message || 'Admin PIN updated');
+        break;
+      case 'ADMIN_OTP_CREATED':
+        adminPasses = msg.passes || adminPasses;
+        renderAdminOtpCard(msg.pass);
+        renderAdminOtpList();
+        if (msg.pass && msg.pass.hostPlays) {
+          roomCode = msg.pass.code;
+          activeOtp = msg.pass.otp;
+          activePrize = msg.pass.prize || 2000;
+          reconnectToken = msg.reconnectToken || reconnectToken;
+          mySeat = 0;
+          mode = 'online';
+          tournamentActive = false;
+          activeChallengeId = null;
+          flipView = false;
+          updateHUD();
+        }
+        showToast(`🔑 OTP ${msg.pass ? formatOtp(msg.pass.otp) : ''} ready!`);
+        break;
+      case 'ADMIN_OTP_LIST':
+        adminPasses = msg.passes || [];
+        if ($('adminStatsText')) $('adminStatsText').innerHTML = `Online: <strong>${msg.onlinePlayers || 0}</strong> · Rooms: <strong>${msg.activeRooms || 0}</strong>`;
+        if (selectedAdminPass) {
+          const updated = adminPasses.find((p) => p.otp === selectedAdminPass.otp);
+          if (updated) renderAdminOtpCard(updated);
+        }
+        renderAdminOtpList();
+        break;
+      case 'ADMIN_OTP_REVOKED':
+        adminPasses = msg.passes || [];
+        if (selectedAdminPass && selectedAdminPass.otp === msg.otp) {
+          const updated = adminPasses.find((p) => p.otp === msg.otp);
+          if (updated) renderAdminOtpCard(updated);
+        }
+        renderAdminOtpList();
+        showToast(`OTP ${formatOtp(msg.otp)} revoked`);
+        break;
+      case 'OTP_WAITING':
         roomCode = msg.code;
-        reconnectToken = msg.reconnectToken;
-        mySeat = 0;
+        activeOtp = msg.otp;
+        activePrize = msg.prize || 2000;
+        if (msg.reconnectToken) reconnectToken = msg.reconnectToken;
+        mySeat = typeof msg.seat === 'number' ? msg.seat : 0;
         mode = 'online';
         tournamentActive = false;
         activeChallengeId = null;
         flipView = false;
         $('lobbyModal').classList.add('hidden');
-        addChatLine('', `Private room ${roomCode} created. Share the code to play!`, true);
-        showToast(`Room ${roomCode} created — waiting for opponent`);
+        $('adminModal').classList.add('hidden');
         updateHUD();
+        addChatLine('', `Joined OTP ${formatOtp(msg.otp)} (${roomCode}). Waiting for opponent…`, true);
+        showToast(`Joined OTP ${formatOtp(msg.otp)} — waiting for opponent…`);
         break;
-      }
-
-      case 'QUEUE_STATUS': {
+      case 'QUEUE_STATUS':
         searchingQueue = msg.state === 'searching';
         $('queueBanner').classList.toggle('hidden', !searchingQueue);
-        $('queueBannerText').textContent = searchingQueue
-          ? `Searching ${msg.ruleMode} in ${Engine.getArena(msg.arenaId).name}…`
-          : '';
+        $('queueBannerText').textContent = searchingQueue ? `Searching ${msg.ruleMode} in ${Engine.getArena(msg.arenaId).name}…` : '';
         break;
-      }
-
       case 'MATCH_START':
-      case 'MATCH_RESTORED': {
-        if (aiTimer) clearTimeout(aiTimer);
-        aiSlideAnim = null;
-        remoteAim = null;
-        searchingQueue = false;
-        tournamentActive = false;
-        activeChallengeId = null;
-        $('queueBanner').classList.add('hidden');
-        $('lobbyModal').classList.add('hidden');
-        $('victoryModal').classList.add('hidden');
-
+      case 'MATCH_RESTORED':
+        resetMatchState(); searchingQueue = false; tournamentActive = false; activeChallengeId = null;
+        $('queueBanner').classList.add('hidden'); $('lobbyModal').classList.add('hidden');
+        $('victoryModal').classList.add('hidden'); $('shareModal').classList.add('hidden');
+        $('adminModal').classList.add('hidden');
         roomCode = msg.code;
+        activeOtp = msg.otp || null;
+        activePrize = msg.prize || 2000;
         if (msg.reconnectToken) reconnectToken = msg.reconnectToken;
         watchCount = msg.watchCount || 0;
         mode = msg.role === 'spectator' ? 'spectator' : 'online';
         mySeat = typeof msg.seat === 'number' ? msg.seat : -1;
         flipView = mode === 'online' && mySeat === 1;
         players = msg.players || players;
-
-        match = new Engine.CarromMatch({
-          ruleMode: msg.ruleMode,
-          arenaId: msg.arenaId,
-          x2Pocket: msg.snapshot ? msg.snapshot.x2Pocket : 0
-        });
+        match = new Engine.CarromMatch({ ruleMode: msg.ruleMode, arenaId: msg.arenaId, x2Pocket: msg.snapshot ? msg.snapshot.x2Pocket : 0 });
         if (msg.snapshot) match.loadSnapshot(msg.snapshot);
-        boardCacheKey = '';
-        updateHUD();
-        showToast(msg.type === 'MATCH_RESTORED' ? 'Reconnected to match!' : (mode === 'spectator' ? `Spectating ${roomCode}` : 'Online match started!'));
-        addChatLine('', msg.type === 'MATCH_RESTORED' ? 'Connection restored.' : `Joined room ${roomCode} as ${mode === 'spectator' ? 'spectator' : 'Seat ' + (mySeat + 1)}.`, true);
+        boardCacheKey = ''; updateHUD();
+        showSpeech('Good luck! 🤝');
+        showToast(msg.type === 'MATCH_RESTORED' ? 'Reconnected!' : (activeOtp ? `OTP ${formatOtp(activeOtp)} live!` : `Online match ${roomCode} started!`));
         break;
-      }
-
-      case 'SLIDE': {
-        if (match.striker && match.phase === 'aim') {
-          match.striker.x = msg.x;
-        }
+      case 'SLIDE':
+        if (match.striker && match.phase === 'aim') match.striker.x = msg.x;
         break;
-      }
-
-      case 'AIM': {
-        remoteAim = msg.aiming ? msg : null;
+      case 'AIM': remoteAim = msg.aiming ? msg : null; break;
+      case 'STRIKE_STARTED':
+        remoteAim = null; match.phase = 'simulating'; match.shotCount = msg.shotCount || match.shotCount;
+        AudioFX.playClack((msg.power || 0.7) * 16); updateHUD();
         break;
-      }
-
-      case 'STRIKE_STARTED': {
-        remoteAim = null;
-        match.phase = 'simulating';
-        match.shotCount = msg.shotCount || match.shotCount;
-        AudioFX.playClack((msg.power || 0.7) * 16);
-        updateHUD();
-        break;
-      }
-
-      case 'PHYSICS_FRAME': {
+      case 'PHYSICS_FRAME':
         if (Array.isArray(msg.frame)) {
           for (let i = 0; i < msg.frame.length && i < match.pieces.length; i++) {
             const f = msg.frame[i];
-            match.pieces[i].x = f[0];
-            match.pieces[i].z = f[1];
-            match.pieces[i].state = f[2] === 1 ? 'active' : 'pocketed';
+            match.pieces[i].x = f[0]; match.pieces[i].z = f[1]; match.pieces[i].state = f[2] === 1 ? 'active' : 'pocketed';
           }
         }
         triggerFXFromStep(msg.hits, msg.pockets);
         break;
-      }
-
-      case 'TURN_STATE': {
+      case 'TURN_STATE':
         if (msg.snapshot) match.loadSnapshot(msg.snapshot);
         handleTurnSettled(msg.summary);
         break;
-      }
-
-      case 'MATCH_OVER': {
+      case 'MATCH_OVER':
         if (msg.snapshot) match.loadSnapshot(msg.snapshot);
-        updateHUD();
-        showVictoryModal(msg.winner);
+        updateHUD(); showVictoryModal(msg.winner);
         break;
-      }
-
-      case 'SPECTATOR_COUNT': {
-        watchCount = msg.watchCount || 0;
-        $('metaWatchers').textContent = String(watchCount);
+      case 'SPECTATOR_COUNT':
+        watchCount = msg.watchCount || 0; $('metaWatchers').textContent = String(watchCount);
         break;
-      }
-
-      case 'CHAT': {
-        addChatLine(msg.name, msg.text, false);
+      case 'CHAT':
+        addChatLine(msg.name, msg.text, false); showSpeech(`${msg.text}`);
         break;
-      }
-
-      case 'EMOJI': {
-        showEmojiBubble(msg.emoji, msg.seat);
-        addChatLine(msg.name, msg.emoji, false);
+      case 'EMOJI':
+        showEmojiBubble(msg.emoji, msg.seat); addChatLine(msg.name, msg.emoji, false);
         break;
-      }
-
-      case 'OPPONENT_DISCONNECTED': {
-        showToast('Opponent disconnected — waiting for reconnect…');
-        addChatLine('', 'Opponent disconnected briefly.', true);
-        break;
-      }
-
-      case 'OPPONENT_RECONNECTED': {
-        showToast('Opponent reconnected!');
-        addChatLine('', 'Opponent reconnected.', true);
-        break;
-      }
-
-      case 'ERROR': {
-        showToast(msg.message || 'Server error');
-        break;
-      }
+      case 'OPPONENT_DISCONNECTED': showToast('Opponent disconnected…'); break;
+      case 'OPPONENT_RECONNECTED': showToast('Opponent reconnected!'); break;
+      case 'ERROR': showToast(msg.message || 'Error'); break;
     }
   }
 
-  // ---------- Lobby & Picker Builders ----------
+  // ---------- Pickers & Rankings ----------
   function buildChallengePicker() {
-    const wrap = $('challengePicker');
-    if (!wrap) return;
+    const wrap = $('challengePicker'); if (!wrap) return;
     wrap.innerHTML = '';
     (Engine.TRICK_SHOTS || []).forEach((ch) => {
       const earned = Number(progress.challengeStars[ch.id]) || 0;
       const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'challenge-card';
-      const top = document.createElement('div');
-      top.className = 'challenge-card-top';
-      const nm = document.createElement('span');
-      nm.textContent = ch.name;
-      const st = document.createElement('span');
-      st.className = 'challenge-stars';
-      st.textContent = '★'.repeat(earned) + '☆'.repeat(3 - earned);
-      top.appendChild(nm);
-      top.appendChild(st);
-      const sub = document.createElement('div');
-      sub.className = 'challenge-card-sub';
-      sub.textContent = `${Engine.getArena(ch.arenaId).name.split(' ')[0]} · Par ${ch.par} · Max ${ch.maxShots}`;
-      btn.appendChild(top);
-      btn.appendChild(sub);
+      btn.type = 'button'; btn.className = 'challenge-card';
+      btn.innerHTML = `<div class="challenge-card-top"><span>${escapeHtml(ch.name)}</span><span class="challenge-stars">${'★'.repeat(earned)}${'☆'.repeat(3 - earned)}</span></div><div class="challenge-card-sub">${escapeHtml(Engine.getArena(ch.arenaId).name.split(' ')[0])} · Par ${ch.par} · Max ${ch.maxShots}</div>`;
       btn.addEventListener('click', () => startChallenge(ch.id));
       wrap.appendChild(btn);
     });
   }
 
   function buildPickers() {
-    const arenaWrap = $('arenaPicker');
-    arenaWrap.innerHTML = '';
+    const aw = $('arenaPicker'); aw.innerHTML = '';
     Engine.ARENAS.forEach((a) => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'arena-swatch' + (prefs.arenaId === a.id ? ' active' : '');
-      const chip = document.createElement('div');
-      chip.className = 'swatch-chip';
-      chip.style.background = `linear-gradient(135deg, ${a.deckLight}, ${a.deckDark})`;
-      chip.style.borderColor = a.frameMid;
-      const lbl = document.createElement('span');
-      lbl.textContent = a.name.split(' ')[0];
-      btn.appendChild(chip);
-      btn.appendChild(lbl);
-      btn.addEventListener('click', () => {
-        prefs.arenaId = a.id;
-        savePrefs();
-        if (mode !== 'online' && mode !== 'spectator') {
-          match.arenaId = a.id;
-          boardCacheKey = '';
-          updateHUD();
-        }
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'arena-swatch' + (prefs.arenaId === a.id ? ' active' : '');
+      b.innerHTML = `<div class="swatch-chip" style="background:linear-gradient(135deg,${a.deckLight},${a.deckDark});border-color:${a.frameMid};"></div><span>${a.name.split(' ')[0]}</span>`;
+      b.addEventListener('click', () => {
+        prefs.arenaId = a.id; savePrefs();
+        if (mode !== 'online' && mode !== 'spectator') { match.arenaId = a.id; boardCacheKey = ''; updateHUD(); }
         buildPickers();
       });
-      arenaWrap.appendChild(btn);
+      aw.appendChild(b);
     });
 
-    const skinWrap = $('skinPicker');
-    skinWrap.innerHTML = '';
+    const sw = $('skinPicker'); sw.innerHTML = '';
     Engine.STRIKER_SKINS.forEach((s) => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'skin-btn' + (prefs.strikerSkin === s.id ? ' active' : '');
-      const disc = document.createElement('div');
-      disc.className = 'skin-disc';
-      disc.style.background = `radial-gradient(circle at 35% 30%, ${s.shine}, ${s.body})`;
-      disc.style.borderColor = s.rim;
-      const lbl = document.createElement('span');
-      lbl.textContent = s.name.split(' ')[0];
-      btn.appendChild(disc);
-      btn.appendChild(lbl);
-      btn.addEventListener('click', () => {
-        prefs.strikerSkin = s.id;
-        savePrefs();
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'skin-btn' + (prefs.strikerSkin === s.id ? ' active' : '');
+      b.innerHTML = `<div class="skin-disc" style="background:radial-gradient(circle at 35% 30%,${s.shine},${s.body});border-color:${s.rim};"></div><span>${s.name.split(' ')[0]}</span>`;
+      b.addEventListener('click', () => {
+        prefs.strikerSkin = s.id; savePrefs();
         if (players[mySeat]) players[mySeat].strikerSkin = s.id;
         buildPickers();
       });
-      skinWrap.appendChild(btn);
+      sw.appendChild(b);
     });
-
     buildChallengePicker();
   }
 
-  function bindSegmented(containerId, attr, prefKey) {
-    const el = $(containerId);
+  function bindSegmented(id, attr, key) {
+    const el = $(id);
     el.querySelectorAll('button').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset[attr] === prefs[prefKey]);
+      btn.classList.toggle('active', btn.dataset[attr] === prefs[key]);
       btn.addEventListener('click', () => {
-        prefs[prefKey] = btn.dataset[attr];
-        savePrefs();
+        prefs[key] = btn.dataset[attr]; savePrefs();
         el.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b === btn));
       });
     });
@@ -1935,67 +2290,40 @@
 
   async function openLeaderboard() {
     $('leaderboardModal').classList.remove('hidden');
-    const summary = $('localStatsSummary');
-    if (summary) {
-      summary.innerHTML = `<span>Wins: <strong>${progress.matchesWon}</strong></span><span>Royal Cups: <strong>${progress.cupsWon} 🏆</strong></span><span>Challenge Stars: <strong>${getTotalChallengeStars()}/${(Engine.TRICK_SHOTS || []).length * 3} ★</strong></span>`;
-    }
+    $('localStatsSummary').innerHTML = `<span>Wins: <strong>${progress.matchesWon}</strong></span><span>Royal Cups: <strong>${progress.cupsWon} 🏆</strong></span><span>Stars: <strong>${getTotalChallengeStars()}/${Engine.TRICK_SHOTS.length * 3} ★</strong></span>`;
     const body = $('leaderboardBody');
-    body.innerHTML = '<tr><td colspan="5" style="text-align:center;color:var(--ivory-muted);">Loading…</td></tr>';
-
-    const renderRows = (rows) => {
+    const render = (rows) => {
       body.innerHTML = '';
       rows.forEach((row) => {
         const tr = document.createElement('tr');
-        tr.innerHTML = `
-          <td><strong>${row.rank}</strong></td>
-          <td>${escapeHtml(row.name)} <span style="color:var(--ivory-muted);font-size:0.72rem;">Lv.${row.lvl}</span></td>
-          <td style="color:var(--ivory-muted);">${escapeHtml(row.arena)}</td>
-          <td>${row.wins}</td>
-          <td style="color:var(--brass-bright);font-weight:700;">${row.trophies}</td>
-        `;
+        tr.innerHTML = `<td><strong>${row.rank}</strong></td><td>${escapeHtml(row.name)} <span style="color:var(--ivory-muted);font-size:0.72rem;">Lv.${row.lvl}</span></td><td style="color:var(--ivory-muted);">${escapeHtml(row.arena)}</td><td>${row.wins}</td><td style="color:var(--brass-bright);font-weight:700;">${row.trophies}</td>`;
         body.appendChild(tr);
       });
     };
-
-    if (IS_ANDROID_APP) {
-      renderRows(OFFLINE_LEADERBOARD);
-      return;
-    }
-
-    try {
-      const res = await fetch('/api/leaderboard');
-      const data = await res.json();
-      renderRows(data.leaderboard || OFFLINE_LEADERBOARD);
-    } catch (_) {
-      renderRows(OFFLINE_LEADERBOARD);
-    }
+    if (IS_ANDROID_APP) return render(OFFLINE_LEADERBOARD);
+    try { const r = await fetch('/api/leaderboard'); const d = await r.json(); render(d.leaderboard || OFFLINE_LEADERBOARD); }
+    catch (_) { render(OFFLINE_LEADERBOARD); }
   }
 
   function escapeHtml(s) {
     return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   }
 
-  // Android native Back button hook
   window.CarromHandleBack = function () {
-    const modals = ['victoryModal', 'leaderboardModal', 'lobbyModal'];
+    const modals = ['adminModal', 'shareModal', 'victoryModal', 'leaderboardModal', 'lobbyModal'];
     for (let i = 0; i < modals.length; i++) {
       const m = $(modals[i]);
-      if (m && !m.classList.contains('hidden')) {
-        m.classList.add('hidden');
-        return true;
-      }
+      if (m && !m.classList.contains('hidden')) { m.classList.add('hidden'); return true; }
     }
     return false;
   };
 
-  // ---------- Wire UI Events ----------
   function bindUI() {
     $('playerNameInput').value = prefs.name;
     bindSegmented('ruleModeSeg', 'rule', 'ruleMode');
     bindSegmented('aiDiffSeg', 'diff', 'aiDiff');
     buildPickers();
 
-    // Hide browser APK download buttons when already running inside Android APK
     if (IS_ANDROID_APP) {
       if ($('btnDownloadApk')) $('btnDownloadApk').classList.add('hidden');
       if ($('btnLobbyDownloadApk')) $('btnLobbyDownloadApk').classList.add('hidden');
@@ -2006,152 +2334,328 @@
       $('btnLobbyDownloadApk').classList.remove('hidden');
     }
 
-    $('btnMute').textContent = AudioFX.isMuted() ? '🔇' : '🔊';
-    $('btnMute').addEventListener('click', () => {
-      const m = AudioFX.toggleMute();
-      $('btnMute').textContent = m ? '🔇' : '🔊';
-    });
+    // Deep-links ?otp=482917 and ?join=CKxxxx
+    try {
+      const params = new URLSearchParams(location.search);
+      const otpParam = params.get('otp');
+      if (otpParam && /^\d{6}$/.test(otpParam.trim())) {
+        pendingDeepOtp = otpParam.trim();
+        if ($('joinOtpInput')) $('joinOtpInput').value = pendingDeepOtp;
+      }
+      const j = params.get('join');
+      if (j && /^CK[A-Z0-9]{4}$/i.test(j.trim())) {
+        pendingDeepJoin = j.trim().toUpperCase();
+        $('joinCodeInput').value = pendingDeepJoin;
+      }
+    } catch (_) {}
 
-    $('btnOpenLobby').addEventListener('click', () => {
-      buildChallengePicker();
-      $('lobbyModal').classList.remove('hidden');
-    });
+    $('btnMute').textContent = AudioFX.isMuted() ? '🔇' : '🔊';
+    $('btnMute').addEventListener('click', () => { $('btnMute').textContent = AudioFX.toggleMute() ? '🔇' : '🔊'; });
+
+    $('btnOpenLobby').addEventListener('click', () => { buildChallengePicker(); $('lobbyModal').classList.remove('hidden'); });
     $('btnCloseLobby').addEventListener('click', () => $('lobbyModal').classList.add('hidden'));
     $('btnLeaderboard').addEventListener('click', openLeaderboard);
     $('btnCloseLb').addEventListener('click', () => $('leaderboardModal').classList.add('hidden'));
 
+    // New Tool Pill buttons & STRIKE! button
+    $('btnToggle3D').addEventListener('click', () => {
+      prefs.view3D = !prefs.view3D; savePrefs(); boardCacheKey = ''; updateHUD();
+      showToast(prefs.view3D ? '🎥 3D Royal View' : '🗺️ 2D Top View');
+    });
+    $('btnPowerShot').addEventListener('click', () => {
+      if (powerCharges <= 0) return showToast('No Power Shot charge left');
+      powerArmed = !powerArmed; updateHUD();
+      showToast(powerArmed ? '⚡ Power Shot armed (1.22× speed)!' : 'Power Shot disarmed');
+    });
+    $('btnBankAim').addEventListener('click', () => {
+      prefs.bankAim = !prefs.bankAim; savePrefs(); updateHUD();
+      showToast(prefs.bankAim ? '🎯 Bank Aim preview ON' : 'Bank Aim preview OFF');
+    });
+    $('btnUndoShot').addEventListener('click', () => {
+      if (!undoStack || (mode !== 'ai' && mode !== 'challenge')) return;
+      if (aiTimer) clearTimeout(aiTimer); aiSlideAnim = null; remoteAim = null;
+      match.loadSnapshot(undoStack.snapshot);
+      if (undoStack.challenge) match.challenge = undoStack.challenge;
+      powerCharges = undoStack.powerCharges; powerArmed = false; undoStack = null;
+      trails.clear(); turnTimerSec = 30;
+      updateHUD(); showToast('↩️ Shot undone!');
+    });
+    $('btnStrikeNow').addEventListener('click', () => {
+      AudioFX.unlock();
+      if (!canLocalControl()) return;
+      if (lockedAim) fireStrike(lockedAim.dx, lockedAim.dz, lockedAim.power);
+      else fireStrike(0.06, -1, 0.88); // Crisp default break shot!
+    });
+
+    // Share Suite buttons
+    const openShareApk = () => openShareModal(roomCode ? 'room' : 'apk');
+    $('btnOpenShare').addEventListener('click', openShareApk);
+    $('btnShareQuick').addEventListener('click', openShareApk);
+    $('btnInviteRoom').addEventListener('click', () => openShareModal('room'));
+    $('btnVictoryShare').addEventListener('click', () => openShareModal('apk'));
+    $('btnCloseShare').addEventListener('click', () => $('shareModal').classList.add('hidden'));
+    $('tabShareApk').addEventListener('click', () => renderShareModal('apk'));
+    $('tabShareRoom').addEventListener('click', () => renderShareModal('room'));
+
+    $('btnShareNative').addEventListener('click', async () => {
+      const txt = getShareText(activeShareTab);
+      if (window.AndroidBridge && typeof window.AndroidBridge.shareText === 'function') {
+        window.AndroidBridge.shareText('Carrom King 3D', txt); return;
+      }
+      if (navigator.share) {
+        try { await navigator.share({ title: 'Carrom King 3D', text: txt }); return; } catch (_) {}
+      }
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(txt).then(() => showToast('Invite copied!')).catch(() => {});
+      }
+    });
+    $('btnShareWhatsApp').addEventListener('click', () => {
+      const txt = getShareText(activeShareTab);
+      if (window.AndroidBridge && typeof window.AndroidBridge.shareToWhatsApp === 'function') {
+        window.AndroidBridge.shareToWhatsApp(txt); return;
+      }
+      window.open(`https://wa.me/?text=${encodeURIComponent(txt)}`, '_blank', 'noopener');
+    });
+    $('btnShareCopy').addEventListener('click', () => {
+      const txt = getShareText(activeShareTab);
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(txt).then(() => showToast('Copied invite & APK link!')).catch(() => showToast('Ready to copy'));
+      } else {
+        $('shareMessageBox').select(); document.execCommand('copy'); showToast('Copied!');
+      }
+    });
+    $('btnShareCard').addEventListener('click', generateAndShareScoreCard);
+
+    $('btnFocusChat').addEventListener('click', () => {
+      const inp = $('chatInput');
+      if (inp) { inp.scrollIntoView({ behavior: 'smooth', block: 'center' }); inp.focus(); }
+    });
+
     $('btnStartAI').addEventListener('click', () => startLocalMatch('ai'));
     $('btnStartLocal').addEventListener('click', () => startLocalMatch('local'));
     $('btnStartTournament').addEventListener('click', () => startTournament(1));
-    $('btnRetryChallenge').addEventListener('click', () => {
-      if (activeChallengeId) startChallenge(activeChallengeId);
-    });
-
+    $('btnRetryChallenge').addEventListener('click', () => { if (activeChallengeId) startChallenge(activeChallengeId); });
     $('btnQuickRestart').addEventListener('click', () => {
       if (mode === 'challenge' && activeChallengeId) startChallenge(activeChallengeId);
       else if (tournamentActive) startTournament(tournamentRound);
       else if (mode === 'ai' || mode === 'local') startLocalMatch(mode);
     });
     $('btnLeaveOrForfeit').addEventListener('click', () => {
-      if (mode === 'online' && match.phase !== 'gameover') {
-        wsSend({ type: 'FORFEIT' });
-      } else {
-        buildChallengePicker();
-        $('lobbyModal').classList.remove('hidden');
-      }
+      if (mode === 'online' && match.phase !== 'gameover') wsSend({ type: 'FORFEIT' });
+      else { buildChallengePicker(); $('lobbyModal').classList.remove('hidden'); }
     });
-
     $('btnRematch').addEventListener('click', () => {
-      const action = $('btnRematch').dataset.action || 'rematch';
-      if (action === 'next-challenge') {
+      const act = $('btnRematch').dataset.action || 'rematch';
+      if (act === 'next-challenge') {
         const idx = Engine.TRICK_SHOTS.findIndex((c) => c.id === activeChallengeId);
-        const nextCh = Engine.TRICK_SHOTS[idx + 1] || Engine.TRICK_SHOTS[0];
-        startChallenge(nextCh.id);
-      } else if (action === 'retry-challenge') {
-        startChallenge(activeChallengeId);
-      } else if (action === 'next-round') {
-        startTournament(tournamentRound + 1);
-      } else if (action === 'retry-round') {
-        startTournament(tournamentRound);
-      } else if (action === 'new-cup') {
-        startTournament(1);
-      } else if (mode === 'online') {
-        wsSend({ type: 'REMATCH' });
-        showToast('Rematch requested — waiting for opponent');
-      } else {
-        startLocalMatch(mode);
-      }
+        startChallenge((Engine.TRICK_SHOTS[idx + 1] || Engine.TRICK_SHOTS[0]).id);
+      } else if (act === 'retry-challenge') startChallenge(activeChallengeId);
+      else if (act === 'next-round') startTournament(tournamentRound + 1);
+      else if (act === 'retry-round') startTournament(tournamentRound);
+      else if (act === 'new-cup') startTournament(1);
+      else if (mode === 'online') { wsSend({ type: 'REMATCH' }); showToast('Rematch requested!'); }
+      else startLocalMatch(mode);
     });
     $('btnVictoryLobby').addEventListener('click', () => {
-      $('victoryModal').classList.add('hidden');
-      buildChallengePicker();
-      $('lobbyModal').classList.remove('hidden');
+      $('victoryModal').classList.add('hidden'); buildChallengePicker(); $('lobbyModal').classList.remove('hidden');
     });
 
     if ($('btnConnectLan')) {
       $('btnConnectLan').addEventListener('click', () => {
         const u = ($('lanServerInput').value || '').trim();
         if (!/^wss?:\/\//i.test(u)) return showToast('Enter ws://host:port/ws');
-        connectWS(u);
-        showToast('Connecting to LAN server…');
+        connectWS(u); showToast('Connecting to LAN server…');
       });
     }
-
     $('btnQueueJoin').addEventListener('click', () => {
-      if (!wsOpen) return showToast(IS_ANDROID_APP ? 'Connect a LAN server URL first' : 'Connecting to server… please retry');
-      prefs.name = ($('playerNameInput').value || 'Champion').trim().slice(0, 20) || 'Champion';
-      savePrefs();
+      if (!wsOpen) return showToast(IS_ANDROID_APP ? 'Connect LAN server first' : 'Connecting…');
+      prefs.name = ($('playerNameInput').value || 'Champion').trim().slice(0, 20) || 'Champion'; savePrefs();
       wsSend({ type: 'HELLO', name: prefs.name, avatar: 0, lvl: 12, strikerSkin: prefs.strikerSkin });
       wsSend({ type: 'QUEUE_JOIN', ruleMode: prefs.ruleMode, arenaId: prefs.arenaId });
     });
     $('btnCancelQueue').addEventListener('click', () => wsSend({ type: 'QUEUE_LEAVE' }));
-
     $('btnCreateRoom').addEventListener('click', () => {
-      if (!wsOpen) return showToast(IS_ANDROID_APP ? 'Connect a LAN server URL first' : 'Connecting to server… please retry');
-      prefs.name = ($('playerNameInput').value || 'Champion').trim().slice(0, 20) || 'Champion';
-      savePrefs();
+      if (!wsOpen) return showToast(IS_ANDROID_APP ? 'Connect LAN server first' : 'Connecting…');
+      prefs.name = ($('playerNameInput').value || 'Champion').trim().slice(0, 20) || 'Champion'; savePrefs();
       wsSend({ type: 'HELLO', name: prefs.name, avatar: 0, lvl: 12, strikerSkin: prefs.strikerSkin });
       wsSend({ type: 'ROOM_CREATE', ruleMode: prefs.ruleMode, arenaId: prefs.arenaId });
     });
-
     $('btnJoinRoom').addEventListener('click', () => {
-      if (!wsOpen) return showToast(IS_ANDROID_APP ? 'Connect a LAN server URL first' : 'Connecting to server… please retry');
-      const code = ($('joinCodeInput').value || '').trim().toUpperCase();
-      if (!code) return showToast('Enter a room code first');
-      prefs.name = ($('playerNameInput').value || 'Champion').trim().slice(0, 20) || 'Champion';
-      savePrefs();
-      wsSend({ type: 'HELLO', name: prefs.name, avatar: 0, lvl: 12, strikerSkin: prefs.strikerSkin });
-      wsSend({ type: 'ROOM_JOIN', code });
+      if (!wsOpen) return showToast(IS_ANDROID_APP ? 'Connect LAN server first' : 'Connecting…');
+      const raw = $('joinCodeInput').value;
+      const maybeCode = extractRoomCode(raw);
+      if (/^CK[A-Z0-9]{4}$/i.test(maybeCode)) {
+        $('joinCodeInput').value = maybeCode;
+        prefs.name = ($('playerNameInput').value || 'Champion').trim().slice(0, 20) || 'Champion'; savePrefs();
+        wsSend({ type: 'HELLO', name: prefs.name, avatar: 0, lvl: 12, strikerSkin: prefs.strikerSkin });
+        wsSend({ type: 'ROOM_JOIN', code: maybeCode });
+        return;
+      }
+      const maybeOtp = extractOtpCode(raw);
+      if (maybeOtp) {
+        if ($('joinOtpInput')) $('joinOtpInput').value = maybeOtp;
+        prefs.name = ($('playerNameInput').value || 'Champion').trim().slice(0, 20) || 'Champion'; savePrefs();
+        wsSend({ type: 'HELLO', name: prefs.name, avatar: 0, lvl: 12, strikerSkin: prefs.strikerSkin });
+        wsSend({ type: 'OTP_JOIN', otp: maybeOtp });
+        return;
+      }
+      showToast('Enter a room code (CKxxxx) or 6-digit OTP');
     });
+
+    const submitOtpJoin = () => {
+      if (!wsOpen) return showToast(IS_ANDROID_APP ? 'Connect LAN server first' : 'Connecting…');
+      const otp = extractOtpCode($('joinOtpInput').value);
+      if (!otp) return showToast('Enter a valid 6-digit Game OTP');
+      $('joinOtpInput').value = otp;
+      prefs.name = ($('playerNameInput').value || 'Champion').trim().slice(0, 20) || 'Champion'; savePrefs();
+      wsSend({ type: 'HELLO', name: prefs.name, avatar: 0, lvl: 12, strikerSkin: prefs.strikerSkin });
+      wsSend({ type: 'OTP_JOIN', otp });
+    };
+    if ($('btnJoinOtp')) $('btnJoinOtp').addEventListener('click', submitOtpJoin);
+    if ($('joinOtpInput')) {
+      $('joinOtpInput').addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter') { ev.preventDefault(); submitOtpJoin(); }
+      });
+    }
 
     $('btnCopyRoom').addEventListener('click', () => {
-      if (!roomCode) return;
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(roomCode).then(() => showToast(`Copied ${roomCode}`)).catch(() => showToast(roomCode));
-      } else {
-        showToast(roomCode);
+      const txt = activeOtp ? activeOtp : roomCode;
+      if (txt && navigator.clipboard) {
+        navigator.clipboard.writeText(txt).then(() => showToast(activeOtp ? `Copied OTP ${formatOtp(activeOtp)}` : `Copied ${roomCode}`)).catch(() => {});
       }
     });
 
-    // Emoji quick buttons
-    document.querySelectorAll('.emoji-btn').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const emoji = btn.dataset.emoji;
-        if (mode === 'online' || mode === 'spectator') {
-          wsSend({ type: 'EMOJI', emoji });
-        } else {
-          showEmojiBubble(emoji, match.turn);
-          addChatLine(players[match.turn] ? players[match.turn].name : 'You', emoji, false);
+    // Admin OTP Multiplayer Modal bindings
+    if ($('btnOpenAdmin')) $('btnOpenAdmin').addEventListener('click', openAdminModal);
+    if ($('btnLobbyAdmin')) $('btnLobbyAdmin').addEventListener('click', openAdminModal);
+    if ($('btnCloseAdmin')) $('btnCloseAdmin').addEventListener('click', () => $('adminModal').classList.add('hidden'));
+    if ($('btnAdminConnectLan')) {
+      $('btnAdminConnectLan').addEventListener('click', () => {
+        const u = ($('adminLanInput').value || '').trim();
+        if (!/^wss?:\/\//i.test(u)) return showToast('Enter ws://host:port/ws');
+        if ($('lanServerInput')) $('lanServerInput').value = u;
+        connectWS(u);
+        showToast('Connecting to LAN server…');
+      });
+    }
+    const submitAdminUnlock = () => {
+      if (!wsOpen) return showToast(IS_ANDROID_APP ? 'Connect multiplayer server first' : 'Connecting to server…');
+      const pin = ($('adminPinInput').value || '').trim();
+      if (!pin) return showToast('Enter Admin PIN');
+      prefs.name = ($('playerNameInput').value || 'Champion').trim().slice(0, 20) || 'Champion'; savePrefs();
+      wsSend({ type: 'HELLO', name: prefs.name, avatar: 0, lvl: 12, strikerSkin: prefs.strikerSkin });
+      wsSend({ type: 'ADMIN_AUTH', pin });
+    };
+    if ($('btnAdminUnlock')) $('btnAdminUnlock').addEventListener('click', submitAdminUnlock);
+    if ($('adminPinInput')) {
+      $('adminPinInput').addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter') { ev.preventDefault(); submitAdminUnlock(); }
+      });
+    }
+    if ($('btnAdminLock')) $('btnAdminLock').addEventListener('click', () => {
+      setAdminViewUnlocked(false);
+      showToast('Admin locked');
+    });
+    if ($('btnAdminRefresh')) $('btnAdminRefresh').addEventListener('click', () => {
+      if (wsOpen && isAdminAuthed) wsSend({ type: 'ADMIN_LIST_OTPS' });
+    });
+    if ($('adminHostSeg')) {
+      $('adminHostSeg').querySelectorAll('button').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          adminHostPlays = btn.dataset.host === '1';
+          $('adminHostSeg').querySelectorAll('button').forEach((b) => b.classList.toggle('active', b === btn));
+        });
+      });
+    }
+    if ($('btnAdminCreateOtp')) {
+      $('btnAdminCreateOtp').addEventListener('click', () => {
+        if (!wsOpen || !isAdminAuthed) return showToast('Unlock Admin first');
+        wsSend({
+          type: 'ADMIN_CREATE_OTP',
+          ruleMode: $('adminRuleSelect').value,
+          arenaId: $('adminArenaSelect').value,
+          prize: Number($('adminPrizeSelect').value) || 2000,
+          expiresMin: Number($('adminExpSelect').value) || 30,
+          hostPlays: adminHostPlays,
+          allowSpectators: $('adminSpecCheck').checked
+        });
+      });
+    }
+    if ($('btnAdminShareWA')) {
+      $('btnAdminShareWA').addEventListener('click', () => {
+        if (!selectedAdminPass) return;
+        const txt = getAdminOtpInviteText(selectedAdminPass);
+        if (window.AndroidBridge && typeof window.AndroidBridge.shareToWhatsApp === 'function') {
+          window.AndroidBridge.shareToWhatsApp(txt); return;
+        }
+        window.open(`https://wa.me/?text=${encodeURIComponent(txt)}`, '_blank', 'noopener');
+      });
+    }
+    if ($('btnAdminShareNative')) {
+      $('btnAdminShareNative').addEventListener('click', async () => {
+        if (!selectedAdminPass) return;
+        const txt = getAdminOtpInviteText(selectedAdminPass);
+        if (window.AndroidBridge && typeof window.AndroidBridge.shareText === 'function') {
+          window.AndroidBridge.shareText('Carrom King 3D OTP', txt); return;
+        }
+        if (navigator.share) {
+          try { await navigator.share({ title: 'Carrom King 3D OTP', text: txt }); return; } catch (_) {}
+        }
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(txt).then(() => showToast('OTP invite copied!')).catch(() => {});
         }
       });
+    }
+    if ($('btnAdminCopyOtp')) {
+      $('btnAdminCopyOtp').addEventListener('click', () => {
+        if (!selectedAdminPass) return;
+        const txt = getAdminOtpInviteText(selectedAdminPass);
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(txt).then(() => showToast(`Copied OTP ${formatOtp(selectedAdminPass.otp)}!`)).catch(() => showToast('Ready to copy'));
+        } else {
+          $('adminOtpMsgBox').select(); document.execCommand('copy'); showToast('Copied OTP!');
+        }
+      });
+    }
+    if ($('btnAdminWatchRoom')) {
+      $('btnAdminWatchRoom').addEventListener('click', () => {
+        if (!selectedAdminPass || !wsOpen) return;
+        wsSend({ type: 'ROOM_JOIN', code: selectedAdminPass.code });
+      });
+    }
+    if ($('btnAdminSavePin')) {
+      $('btnAdminSavePin').addEventListener('click', () => {
+        if (!wsOpen || !isAdminAuthed) return;
+        const newPin = ($('adminNewPinInput').value || '').trim();
+        if (newPin.length < 4 || newPin.length > 12) return showToast('PIN must be 4–12 chars');
+        wsSend({ type: 'ADMIN_SET_PIN', newPin });
+      });
+    }
+
+    document.querySelectorAll('.emoji-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const em = btn.dataset.emoji;
+        if (mode === 'online' || mode === 'spectator') wsSend({ type: 'EMOJI', emoji: em });
+        else { showEmojiBubble(em, match.turn); addChatLine(players[match.turn] ? players[match.turn].name : 'You', em, false); }
+      });
     });
 
-    // Chat form
     $('chatForm').addEventListener('submit', (ev) => {
       ev.preventDefault();
-      const input = $('chatInput');
-      const text = input.value.trim();
-      if (!text) return;
-      input.value = '';
-      if (mode === 'online' || mode === 'spectator') {
-        wsSend({ type: 'CHAT', text });
-      } else {
-        addChatLine(prefs.name || 'You', text, false);
-      }
+      const input = $('chatInput'); const text = input.value.trim(); if (!text) return; input.value = '';
+      if (mode === 'online' || mode === 'spectator') wsSend({ type: 'CHAT', text });
+      else { addChatLine(prefs.name || 'You', text, false); showSpeech(text); }
     });
 
-    // Close modals on backdrop click
-    ['lobbyModal', 'leaderboardModal'].forEach((id) => {
-      $(id).addEventListener('click', (ev) => {
-        if (ev.target === $(id)) $(id).classList.add('hidden');
-      });
+    ['lobbyModal', 'leaderboardModal', 'shareModal', 'adminModal'].forEach((id) => {
+      $(id).addEventListener('click', (ev) => { if (ev.target === $(id)) $(id).classList.add('hidden'); });
     });
   }
 
-  // Boot immediately with an interactive AI table ready to play!
   bindUI();
   updateHUD();
-  addChatLine('', 'Drag the striker back to aim & shoot, or open New Match for Royal Cup & Trick Shots.', true);
+  showSpeech('Good luck! 🤝');
+  addChatLine('', 'Drag the gold striker to aim & shoot, or tap 📤 Share to invite friends with QR!', true);
   connectWS();
   requestAnimationFrame(loop);
 })();

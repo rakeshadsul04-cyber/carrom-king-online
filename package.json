@@ -1,0 +1,14 @@
+{
+  "name": "carrom-king-online",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Handcrafted real-time multiplayer Carrom King Online with deterministic physics, Classic/Freestyle/Disc Pool modes, spectators, and AI opponents.",
+  "main": "server/server.js",
+  "scripts": {
+    "start": "node server/server.js",
+    "test": "node tests/test.js"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}

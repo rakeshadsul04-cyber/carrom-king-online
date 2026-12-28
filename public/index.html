@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Carrom King Online — Handcrafted Multiplayer Carrom Table</title>
+  <meta name="description" content="Play Carrom King Online with authentic woodgrain physics, Classic, Freestyle, and Disc Pool rules, smart AI opponents, Pass & Play, Private Rooms, Spectators, and Live Matchmaking." />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='15' fill='%23c79739' stroke='%235c3c12' stroke-width='2'/%3E%3Cpath d='M7 22h18l2-10-6 4-5-8-5 8-6-4 2 10zm1 3h16v2H8v-2z' fill='%23351b0e'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Bar -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="M5 17h14l1.5-8.5L16 12l-4-6.5L8 12 3.5 8.5 5 17zm1 2.5h12v1.5H6v-1.5z"/></svg>
+        </div>
+        <div class="brand-text">
+          <h1>Carrom King</h1>
+          <div class="brand-sub" id="arenaSubLabel">Mumbai Club · Classic</div>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <span class="status-chip" id="netStatusChip" title="Server connection status">
+          <span class="status-dot" id="netStatusDot"></span>
+          <span id="netStatusText">Offline Play</span>
+        </span>
+        <a class="btn btn-apk" id="btnDownloadApk" href="/download/carrom-king.apk" download="carrom-king-v1.0.apk">Get APK</a>
+        <button class="btn" id="btnLeaderboard" type="button">Rankings</button>
+        <button class="btn btn-icon" id="btnMute" type="button" title="Toggle sound" aria-label="Toggle sound">🔊</button>
+        <button class="btn btn-primary" id="btnOpenLobby" type="button">New Match</button>
+      </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="main-layout">
+      <!-- Left / Center Game Table -->
+      <section class="stage-col" aria-label="Carrom board">
+        <!-- Royal Cup Tournament Bracket Strip -->
+        <div class="mode-banner hidden" id="tournamentBar"></div>
+
+        <!-- Trick-Shot Challenge Strip -->
+        <div class="mode-banner challenge-banner hidden" id="challengeBar">
+          <div class="challenge-info">
+            <strong id="challengeBarTitle">The Twin Pocket</strong>
+            <span id="challengeBarDesc">Pocket both white coins cleanly.</span>
+          </div>
+          <div class="challenge-meta">
+            <span class="challenge-shots" id="challengeShotsText">Shot 0 / Par 2</span>
+            <button class="btn" id="btnRetryChallenge" type="button">Retry</button>
+          </div>
+        </div>
+
+        <div class="hud-strip">
+          <div class="player-card active" id="cardP0">
+            <div class="avatar-badge avatar-white" id="avatarP0">W</div>
+            <div class="player-meta">
+              <div class="player-name" id="nameP0">You (White)</div>
+              <div class="player-role">
+                <span class="coin-pip white"></span>
+                <span id="roleP0">White Coins</span>
+              </div>
+            </div>
+            <div class="player-score-box">
+              <div class="player-score" id="scoreP0">0</div>
+              <div class="player-coins" id="coinsP0">0 / 9</div>
+            </div>
+          </div>
+
+          <div class="center-pill">
+            <div class="mode-label" id="hudModeLabel">CLASSIC</div>
+            <div class="queen-status" id="hudQueenStatus">Queen on Board</div>
+          </div>
+
+          <div class="player-card right" id="cardP1">
+            <div class="avatar-badge avatar-black" id="avatarP1">B</div>
+            <div class="player-meta">
+              <div class="player-name" id="nameP1">AI Pro</div>
+              <div class="player-role">
+                <span id="roleP1">Black Coins</span>
+                <span class="coin-pip black"></span>
+              </div>
+            </div>
+            <div class="player-score-box">
+              <div class="player-score" id="scoreP1">0</div>
+              <div class="player-coins" id="coinsP1">0 / 9</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="board-wrap" id="boardWrap">
+          <canvas id="boardCanvas" width="900" height="900" aria-label="Interactive Carrom board canvas"></canvas>
+          <div class="board-toast" id="boardToast" role="status" aria-live="polite"></div>
+        </div>
+
+        <div class="slider-bar">
+          <label class="slider-label" for="strikerSlider">Slide</label>
+          <input id="strikerSlider" class="striker-range" type="range" min="-3.15" max="3.15" step="0.02" value="0" />
+          <div class="turn-hint" id="turnHint">Drag striker back to shoot</div>
+        </div>
+      </section>
+
+      <!-- Right Info & Social Rail -->
+      <aside class="side-rail">
+        <div class="rail-panel">
+          <h2 class="rail-title">
+            <span>Match Status</span>
+            <span id="shotCountBadge" style="font-family:var(--font-sans);font-size:0.74rem;color:var(--ivory-muted);">Shot 0</span>
+          </h2>
+          <div id="roomCodeContainer" class="room-code-box hidden">
+            <div>
+              <div style="font-size:0.68rem;text-transform:uppercase;letter-spacing:0.08em;color:var(--ivory-muted);">Room Code</div>
+              <div class="room-code-val" id="roomCodeText">—</div>
+            </div>
+            <button class="btn" id="btnCopyRoom" type="button">Copy</button>
+          </div>
+          <div class="meta-row"><span>Play Mode</span><strong id="metaPlayMode">vs AI (Pro)</strong></div>
+          <div class="meta-row"><span>Arena</span><strong id="metaArena">Mumbai Club</strong></div>
+          <div class="meta-row"><span>2× Pocket</span><strong id="metaX2">Active</strong></div>
+          <div class="meta-row"><span>Cups · Stars</span><strong id="metaProgress">0 🏆 · 0/15 ★</strong></div>
+          <div class="meta-row"><span>Spectators</span><strong id="metaWatchers">0</strong></div>
+          <div class="meta-row hidden" id="metaRttRow"><span>Ping (RTT)</span><strong id="metaRtt">— ms</strong></div>
+          <div class="rail-grid-2" style="margin-top:10px;">
+            <button class="btn" id="btnQuickRestart" type="button">Restart</button>
+            <button class="btn btn-danger" id="btnLeaveOrForfeit" type="button">Lobby</button>
+          </div>
+        </div>
+
+        <div class="rail-panel" id="socialPanel">
+          <h2 class="rail-title">
+            <span>Table Chat</span>
+            <span style="font-family:var(--font-sans);font-size:0.72rem;color:var(--ivory-muted);">Live</span>
+          </h2>
+          <div class="chat-log" id="chatLog"></div>
+          <div class="emoji-row" aria-label="Quick emoji reactions">
+            <button class="emoji-btn" type="button" data-emoji="👏">👏</button>
+            <button class="emoji-btn" type="button" data-emoji="🔥">🔥</button>
+            <button class="emoji-btn" type="button" data-emoji="😎">😎</button>
+            <button class="emoji-btn" type="button" data-emoji="👑">👑</button>
+            <button class="emoji-btn" type="button" data-emoji="😅">😅</button>
+            <button class="emoji-btn" type="button" data-emoji="🎯">🎯</button>
+          </div>
+          <form class="chat-form" id="chatForm">
+            <input class="text-input" id="chatInput" type="text" maxlength="120" placeholder="Say good luck..." autocomplete="off" />
+            <button class="btn" type="submit">Send</button>
+          </form>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Lobby / Match Setup Modal -->
+  <div class="modal-backdrop hidden" id="lobbyModal" role="dialog" aria-modal="true" aria-labelledby="lobbyTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="lobbyTitle">Carrom King Parlour</h2>
+        <button class="btn" id="btnCloseLobby" type="button">Close</button>
+      </div>
+
+      <div class="field-group">
+        <label class="field-label" for="playerNameInput">Your Name</label>
+        <input id="playerNameInput" class="text-input" style="width:100%;" maxlength="20" value="Champion" />
+      </div>
+
+      <div class="field-group">
+        <span class="field-label">Rule Mode</span>
+        <div class="segmented" id="ruleModeSeg">
+          <button class="seg-btn active" type="button" data-rule="classic">Classic</button>
+          <button class="seg-btn" type="button" data-rule="freestyle">Freestyle (120)</button>
+          <button class="seg-btn" type="button" data-rule="disc">Disc Pool</button>
+        </div>
+      </div>
+
+      <div class="field-group">
+        <span class="field-label">AI Difficulty</span>
+        <div class="segmented" id="aiDiffSeg">
+          <button class="seg-btn" type="button" data-diff="casual">Casual</button>
+          <button class="seg-btn active" type="button" data-diff="pro">Pro</button>
+          <button class="seg-btn" type="button" data-diff="king">King</button>
+        </div>
+      </div>
+
+      <div class="field-group">
+        <span class="field-label">Board Arena</span>
+        <div class="arena-grid" id="arenaPicker"></div>
+      </div>
+
+      <div class="field-group">
+        <span class="field-label">Striker Skin</span>
+        <div class="skin-row" id="skinPicker"></div>
+      </div>
+
+      <div class="play-mode-grid">
+        <button class="btn btn-primary" id="btnStartAI" type="button">Play vs AI</button>
+        <button class="btn" id="btnStartLocal" type="button">Pass &amp; Play (2P)</button>
+      </div>
+
+      <button class="btn btn-cup" id="btnStartTournament" type="button" style="width:100%;margin-top:8px;">🏆 Royal Cup Tournament (3 Rounds)</button>
+
+      <div class="divider-line"></div>
+
+      <div class="field-group">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+          <span class="field-label" style="margin:0;">Trick-Shot Challenges</span>
+          <span id="totalStarsLabel" style="font-size:0.74rem;color:var(--brass-bright);font-weight:700;">0 / 15 ★</span>
+        </div>
+        <div class="challenge-grid" id="challengePicker"></div>
+      </div>
+
+      <div class="divider-line"></div>
+
+      <div class="field-group" style="margin-bottom:8px;">
+        <span class="field-label">Online Multiplayer (LAN / Server)</span>
+        <div class="hidden" id="lanServerRow" style="display:flex;gap:6px;margin-bottom:8px;">
+          <input id="lanServerInput" class="text-input" placeholder="ws://192.168.1.10:3000/ws" autocomplete="off" />
+          <button class="btn" id="btnConnectLan" type="button">Connect</button>
+        </div>
+        <div class="play-mode-grid" style="margin-bottom:8px;">
+          <button class="btn btn-primary" id="btnQueueJoin" type="button">Quick Match Online</button>
+          <button class="btn" id="btnCreateRoom" type="button">Create Private Room</button>
+        </div>
+        <div style="display:flex;gap:6px;">
+          <input id="joinCodeInput" class="text-input" placeholder="Enter code (e.g. CK8A2F)" maxlength="10" style="text-transform:uppercase;" />
+          <button class="btn" id="btnJoinRoom" type="button">Join / Watch</button>
+        </div>
+        <div id="queueBanner" class="hidden" style="margin-top:8px;padding:8px 12px;border-radius:8px;background:rgba(217,177,95,0.14);border:1px solid var(--border-brass);display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:0.8rem;">
+          <span id="queueBannerText">Searching for opponent…</span>
+          <button class="btn" id="btnCancelQueue" type="button">Cancel</button>
+        </div>
+      </div>
+
+      <a class="btn btn-apk hidden" id="btnLobbyDownloadApk" href="/download/carrom-king.apk" download="carrom-king-v1.0.apk" style="width:100%;margin-top:6px;">Download Android APK (Offline)</a>
+    </div>
+  </div>
+
+  <!-- Leaderboard Modal -->
+  <div class="modal-backdrop hidden" id="leaderboardModal" role="dialog" aria-modal="true" aria-labelledby="lbTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="lbTitle">Global Parlour Rankings</h2>
+        <button class="btn" id="btnCloseLb" type="button">Close</button>
+      </div>
+      <div id="localStatsSummary" class="local-stats-strip"></div>
+      <div style="overflow-x:auto;">
+        <table class="lb-table">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Player</th>
+              <th>Arena</th>
+              <th>Wins</th>
+              <th>Trophies</th>
+            </tr>
+          </thead>
+          <tbody id="leaderboardBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- Victory Modal -->
+  <div class="modal-backdrop hidden" id="victoryModal" role="dialog" aria-modal="true" aria-labelledby="victoryTitle">
+    <div class="modal-card" style="max-width:420px;text-align:center;">
+      <div class="victory-crest" id="victoryCrest" aria-hidden="true">👑</div>
+      <h2 id="victoryTitle" style="font-family:var(--font-display);font-size:1.5rem;color:var(--brass-bright);margin:0 0 6px;">Match Complete</h2>
+      <div id="victoryStars" class="victory-stars hidden"></div>
+      <p id="victorySub" style="color:var(--ivory-muted);margin:0 0 16px;font-size:0.9rem;">Well played!</p>
+      <div class="rail-grid-2" style="margin-bottom:14px;background:var(--surface-inset);border:1px solid var(--border-subtle);border-radius:10px;padding:12px;">
+        <div>
+          <div id="vicName0" style="font-size:0.75rem;color:var(--ivory-muted);">White</div>
+          <div id="vicScore0" style="font-family:var(--font-display);font-size:1.5rem;color:var(--brass-bright);font-weight:700;">0</div>
+        </div>
+        <div>
+          <div id="vicName1" style="font-size:0.75rem;color:var(--ivory-muted);">Black</div>
+          <div id="vicScore1" style="font-family:var(--font-display);font-size:1.5rem;color:var(--brass-bright);font-weight:700;">0</div>
+        </div>
+      </div>
+      <div class="play-mode-grid">
+        <button class="btn btn-primary" id="btnRematch" type="button">Play Again</button>
+        <button class="btn" id="btnVictoryLobby" type="button">New Match</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="shared/engine.js"></script>
+  <script src="audio.js"></script>
+  <script src="client.js"></script>
+</body>
+</html>

@@ -29,7 +29,7 @@
         </span>
         <button class="btn btn-admin" id="btnOpenAdmin" type="button">🔐 Admin</button>
         <button class="btn btn-share" id="btnOpenShare" type="button">📤 Share</button>
-        <a class="btn btn-apk" id="btnDownloadApk" href="/download/carrom-king.apk" download="carrom-king-v1.1.1.apk">Get APK</a>
+        <a class="btn btn-apk" id="btnDownloadApk" href="/download/carrom-king.apk" download="carrom-king-v1.2.apk">Get APK</a>
         <button class="btn" id="btnLeaderboard" type="button">Rankings</button>
         <button class="btn btn-icon" id="btnMute" type="button" title="Toggle sound" aria-label="Toggle sound">🔊</button>
         <button class="btn btn-primary" id="btnOpenLobby" type="button">New Match</button>
@@ -54,6 +54,19 @@
           </div>
         </div>
 
+        <!-- Private Room Waiting & 1-Tap WhatsApp Share Banner -->
+        <div class="wait-room-banner hidden" id="waitingRoomBanner" role="status">
+          <div class="wait-room-info">
+            <strong id="waitRoomTitle">Waiting for friend to join…</strong>
+            <span id="waitRoomSummary">Room CK— · Single Game · 5s/shot</span>
+          </div>
+          <div class="wait-room-actions">
+            <button class="btn btn-whatsapp" id="btnWaitWhatsApp" type="button">💬 WhatsApp</button>
+            <button class="btn" id="btnWaitCopy" type="button">📋 Copy Link</button>
+            <button class="btn btn-share" id="btnWaitQr" type="button">📱 QR</button>
+          </div>
+        </div>
+
         <!-- Royal Blue vs Crimson Player Cards & Gold Laurel Banner -->
         <div class="royal-hud">
           <div class="royal-card blue active" id="cardP0">
@@ -65,6 +78,7 @@
               </div>
               <div class="royal-score-row">
                 <span class="royal-score" id="scoreP0">0</span>
+                <span class="player-timer-pill hidden" id="timerP0">⏱ 5s</span>
                 <span class="signal-bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
               </div>
               <div class="coin-tray" id="trayP0" aria-label="Player 1 pocketed coins"></div>
@@ -78,7 +92,8 @@
               <div class="crest-sub" id="hudArenaShort">MUMBAI ARENA</div>
             </div>
             <div class="prize-pill" id="hudPrizePill">🪙 Prize: 2,000</div>
-            <div class="turn-timer-pill" id="turnTimerPill">YOUR TURN • 0:30</div>
+            <div class="series-pill hidden" id="hudSeriesPill">Round 1/4 · 0–0</div>
+            <div class="turn-timer-pill" id="turnTimerPill">YOUR TURN • 0:05</div>
             <div class="queen-status" id="hudQueenStatus">Queen on Board</div>
           </div>
 
@@ -91,6 +106,7 @@
               </div>
               <div class="royal-score-row">
                 <span class="signal-bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+                <span class="player-timer-pill hidden" id="timerP1">⏱ 5s</span>
                 <span class="royal-score" id="scoreP1">0</span>
               </div>
               <div class="coin-tray" id="trayP1" aria-label="Player 2 pocketed coins"></div>
@@ -141,6 +157,8 @@
             <button class="tool-pill" id="btnPowerShot" type="button" title="Toggle Power Shot boost (1.22x speed)">⚡ Power <span id="powerChargeBadge">1</span></button>
             <button class="tool-pill active" id="btnBankAim" type="button" title="Show cushion bank reflection preview">🎯 Bank</button>
             <button class="tool-pill" id="btnUndoShot" type="button" disabled title="Undo last shot (solo modes)">↩️ Undo</button>
+            <button class="tool-pill" id="btnFlipBoard" type="button" title="Flip board perspective (2P table view)">🔄 Flip</button>
+            <button class="tool-pill hidden" id="btnPauseTimer" type="button" title="Pause or resume local match timer">⏸️ Pause</button>
             <button class="tool-pill share-accent" id="btnShareQuick" type="button" title="Invite &amp; share with friends">📤 Share</button>
             <div class="turn-hint" id="turnHint">Drag to Aim • Release to Strike</div>
           </div>
@@ -155,16 +173,20 @@
             <span id="shotCountBadge" style="font-family:var(--font-sans);font-size:0.74rem;color:var(--ivory-muted);">Shot 0</span>
           </h2>
           <div id="roomCodeContainer" class="room-code-box hidden">
-            <div>
+            <div style="min-width:0;">
               <div style="font-size:0.68rem;text-transform:uppercase;letter-spacing:0.08em;color:var(--ivory-muted);">Room Code</div>
               <div class="room-code-val" id="roomCodeText">—</div>
             </div>
-            <div style="display:flex;gap:4px;">
-              <button class="btn" id="btnCopyRoom" type="button">Copy</button>
-              <button class="btn btn-share" id="btnInviteRoom" type="button">Invite</button>
+            <div class="room-code-btns">
+              <button class="btn btn-whatsapp btn-xs" id="btnRoomWhatsApp" type="button" title="Share Private Room link on WhatsApp">💬 WA</button>
+              <button class="btn btn-xs" id="btnCopyRoom" type="button">Copy</button>
+              <button class="btn btn-share btn-xs" id="btnInviteRoom" type="button">Invite</button>
             </div>
           </div>
           <div class="meta-row"><span>Play Mode</span><strong id="metaPlayMode">vs AI (Pro)</strong></div>
+          <div class="meta-row"><span>Format</span><strong id="metaFormat">Single Game</strong></div>
+          <div class="meta-row"><span>Shot Clock</span><strong id="metaShotClock">P1 5s · P2 5s</strong></div>
+          <div class="meta-row hidden" id="metaSeriesRow"><span>Rounds / Clock</span><strong id="metaSeries">Round 1/4 · 0–0</strong></div>
           <div class="meta-row"><span>Arena</span><strong id="metaArena">Mumbai Club</strong></div>
           <div class="meta-row"><span>Camera</span><strong id="metaCamera">3D Royal</strong></div>
           <div class="meta-row"><span>2× Pocket</span><strong id="metaX2">Corner 2</strong></div>
@@ -322,6 +344,26 @@
               <option value="120">2 Hours</option>
             </select>
           </div>
+          <div>
+            <label class="field-label" for="adminFormatSelect">Match Format</label>
+            <select id="adminFormatSelect" class="admin-select">
+              <option value="single">Single Game (1 Round)</option>
+              <option value="4game">4 Rounds Game</option>
+              <option value="6game">6 Rounds Game</option>
+              <option value="10min">10 Min Game</option>
+              <option value="15min">15 Min Game</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-label" for="adminShotTimeSelect">Shot Timer (Each)</label>
+            <select id="adminShotTimeSelect" class="admin-select">
+              <option value="5" selected>5s Blitz</option>
+              <option value="10">10 Seconds</option>
+              <option value="15">15 Seconds</option>
+              <option value="30">30 Seconds</option>
+              <option value="0">Off</option>
+            </select>
+          </div>
         </div>
 
         <label class="admin-check-row">
@@ -400,6 +442,57 @@
       </div>
 
       <div class="field-group">
+        <span class="field-label">Match Format (Rounds / Timed)</span>
+        <div class="format-grid" id="matchFormatSeg">
+          <button class="seg-btn active" type="button" data-format="single">Single Game</button>
+          <button class="seg-btn" type="button" data-format="4game">4 Rounds Game</button>
+          <button class="seg-btn" type="button" data-format="6game">6 Rounds Game</button>
+          <button class="seg-btn" type="button" data-format="10min">10 Min Game</button>
+          <button class="seg-btn" type="button" data-format="15min">15 Min Game</button>
+        </div>
+      </div>
+
+      <div class="field-group shot-timer-card">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;flex-wrap:wrap;">
+          <span class="field-label" style="margin:0;">⏱ Individual Shot Timer (2 Players)</span>
+          <span style="font-size:0.7rem;color:var(--brass-bright);font-weight:700;">Default: 5s / shot</span>
+        </div>
+        <div class="shot-preset-row" id="shotPresetSeg">
+          <button class="seg-btn btn-xs active" type="button" data-sec="5">5s Blitz</button>
+          <button class="seg-btn btn-xs" type="button" data-sec="10">10s</button>
+          <button class="seg-btn btn-xs" type="button" data-sec="15">15s</button>
+          <button class="seg-btn btn-xs" type="button" data-sec="30">30s</button>
+          <button class="seg-btn btn-xs" type="button" data-sec="0">Off</button>
+        </div>
+        <div class="individual-timer-grid">
+          <div>
+            <label class="field-label" for="shotTimeP0Select">Player 1 (White)</label>
+            <select id="shotTimeP0Select" class="admin-select">
+              <option value="5" selected>5 Seconds / Shot</option>
+              <option value="8">8 Seconds / Shot</option>
+              <option value="10">10 Seconds / Shot</option>
+              <option value="15">15 Seconds / Shot</option>
+              <option value="20">20 Seconds / Shot</option>
+              <option value="30">30 Seconds / Shot</option>
+              <option value="0">Timer Off</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-label" for="shotTimeP1Select">Player 2 (Black)</label>
+            <select id="shotTimeP1Select" class="admin-select">
+              <option value="5" selected>5 Seconds / Shot</option>
+              <option value="8">8 Seconds / Shot</option>
+              <option value="10">10 Seconds / Shot</option>
+              <option value="15">15 Seconds / Shot</option>
+              <option value="20">20 Seconds / Shot</option>
+              <option value="30">30 Seconds / Shot</option>
+              <option value="0">Timer Off</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <div class="field-group">
         <span class="field-label">AI Difficulty</span>
         <div class="segmented" id="aiDiffSeg">
           <button class="seg-btn" type="button" data-diff="casual">Casual</button>
@@ -454,9 +547,10 @@
           </div>
         </div>
         <div class="play-mode-grid" style="margin-bottom:8px;">
-          <button class="btn btn-primary" id="btnQueueJoin" type="button">Quick Match Online</button>
+          <button class="btn btn-whatsapp" id="btnCreateRoomWA" type="button">💬 Create Room &amp; WhatsApp</button>
           <button class="btn" id="btnCreateRoom" type="button">Create Private Room</button>
         </div>
+        <button class="btn btn-primary" id="btnQueueJoin" type="button" style="width:100%;margin-bottom:8px;">⚡ Quick Match Online</button>
         <div style="display:flex;gap:6px;">
           <input id="joinCodeInput" class="text-input" placeholder="Code or paste invite (CK8A2F)" />
           <button class="btn" id="btnJoinRoom" type="button">Join / Watch</button>
@@ -467,7 +561,7 @@
         </div>
       </div>
 
-      <a class="btn btn-apk hidden" id="btnLobbyDownloadApk" href="/download/carrom-king.apk" download="carrom-king-v1.1.1.apk" style="width:100%;margin-top:6px;">Download Android APK v1.1.1 (Offline)</a>
+      <a class="btn btn-apk hidden" id="btnLobbyDownloadApk" href="/download/carrom-king.apk" download="carrom-king-v1.2.apk" style="width:100%;margin-top:6px;">Download Android APK v1.2 (Offline)</a>
     </div>
   </div>
 

@@ -45,6 +45,37 @@
 
   const FREESTYLE_TARGET = 120;
 
+  const MATCH_FORMATS = [
+    { id: 'single', label: 'Single Game', shortLabel: '1 Round', totalBoards: 1, durationSec: 0 },
+    { id: '4game', label: '4 Rounds Game', shortLabel: '4 Rounds', totalBoards: 4, durationSec: 0 },
+    { id: '6game', label: '6 Rounds Game', shortLabel: '6 Rounds', totalBoards: 6, durationSec: 0 },
+    { id: '10min', label: '10 Min Game', shortLabel: '10 Min', totalBoards: 0, durationSec: 600 },
+    { id: '15min', label: '15 Min Game', shortLabel: '15 Min', totalBoards: 0, durationSec: 900 }
+  ];
+
+  const MATCH_FORMAT_MAP = Object.create(null);
+  for (const f of MATCH_FORMATS) MATCH_FORMAT_MAP[f.id] = f;
+
+  function getMatchFormat(id) {
+    return MATCH_FORMAT_MAP[id] || MATCH_FORMATS[0];
+  }
+
+  function normalizeShotTimes(input) {
+    const parseOne = (val) => {
+      const n = Number(val);
+      if (!Number.isFinite(n) || n <= 0) return 0;
+      return Math.max(3, Math.min(60, Math.round(n)));
+    };
+    if (Array.isArray(input)) {
+      return [parseOne(input[0]), parseOne(input[1])];
+    }
+    if (typeof input === 'number' || (typeof input === 'string' && input.trim() !== '')) {
+      const t = parseOne(input);
+      return [t, t];
+    }
+    return [0, 0];
+  }
+
   const ARENAS = [
     {
       id: 'mumbai',
@@ -261,7 +292,7 @@
       this.arenaId = ARENA_MAP[o.arenaId] ? o.arenaId : 'mumbai';
       this.x2Pocket = typeof o.x2Pocket === 'number' ? o.x2Pocket : 0;
       this.phase = 'aim';
-      this.turn = 0;
+      this.turn = o.startTurn === 1 ? 1 : 0;
       this.winner = null;
       this.shotCount = 0;
       this.points = [0, 0];
@@ -275,6 +306,7 @@
       this.pieces = rack.pieces;
       this.queen = rack.queen;
       this.striker = rack.striker;
+      this.striker.z = this.turn === 0 ? BASELINE_Z : -BASELINE_Z;
       this.turnEvents = this._emptyTurnEvents();
     }
 
@@ -804,6 +836,25 @@
       };
     }
 
+    skipTurnTimeout() {
+      if (this.phase !== 'aim') return { ok: false };
+      const timedOutSeat = this.turn;
+      this.streaks[timedOutSeat] = 0;
+      if (this.queen && this.queenState === 'pending_cover' && this.queenOwner === timedOutSeat) {
+        this.queenState = 'board';
+        this.queenOwner = null;
+        this.respawnAtCenter(this.queen);
+      }
+      this.turn = 1 - timedOutSeat;
+      this.striker.state = 'active';
+      this.striker.vx = 0;
+      this.striker.vz = 0;
+      this.striker.z = this.turn === 0 ? BASELINE_Z : -BASELINE_Z;
+      this.striker.x = this.findClearBaselineX(this.turn, 0);
+      this.turnEvents = this._emptyTurnEvents();
+      return { ok: true, timedOutSeat, nextTurn: this.turn };
+    }
+
     getCompactFrame() {
       return this.pieces.map((p) => [round3(p.x), round3(p.z), p.state === 'active' ? 1 : 0]);
     }
@@ -1290,12 +1341,15 @@
     WALL_RESTITUTION,
     PIECE_RESTITUTION,
     FREESTYLE_TARGET,
+    MATCH_FORMATS,
     ARENAS,
     STRIKER_SKINS,
     TOURNAMENT_ROUNDS,
     TRICK_SHOTS,
     getArena,
     getStrikerSkin,
+    getMatchFormat,
+    normalizeShotTimes,
     CarromMatch,
     createTrickShotMatch,
     computeAimPreview,

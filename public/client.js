@@ -13,7 +13,7 @@
   const AudioFX = window.CarromAudio;
   const QR = window.CarromQR;
 
-  const APK_RELEASE_URL = 'https://github.com/rakeshadsul04-cyber/carrom-king-online/raw/v1.1.1/releases/carrom-king-v1.1.1.apk';
+  const APK_RELEASE_URL = 'https://github.com/rakeshadsul04-cyber/carrom-king-online/raw/v1.2.0/releases/carrom-king-v1.2.apk';
 
   const CANVAS_SIZE = 900;
   const HALF_CANVAS = CANVAS_SIZE / 2;
@@ -62,7 +62,10 @@
     strikerSkin: 'filigree',
     lanServerUrl: '',
     view3D: true,
-    bankAim: true
+    bankAim: true,
+    matchFormat: 'single',
+    shotTimeP0: 5,
+    shotTimeP1: 5
   };
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_PREFS) || '{}');
@@ -72,6 +75,9 @@
   } catch (_) {}
   if (typeof prefs.view3D !== 'boolean') prefs.view3D = true;
   if (typeof prefs.bankAim !== 'boolean') prefs.bankAim = true;
+  prefs.matchFormat = Engine.getMatchFormat(prefs.matchFormat).id;
+  if (typeof prefs.shotTimeP0 !== 'number') prefs.shotTimeP0 = 5;
+  if (typeof prefs.shotTimeP1 !== 'number') prefs.shotTimeP1 = 5;
 
   function savePrefs() {
     try { localStorage.setItem(STORAGE_PREFS, JSON.stringify(prefs)); } catch (_) {}
@@ -116,12 +122,26 @@
   let watchCount = 0;
   let rttMs = null;
 
-  // Gameplay v1.1 states
+  // Gameplay v1.1 / v1.2 states
   let powerCharges = 1;
   let powerArmed = false;
   let undoStack = null; // pre-shot snapshot in solo offline modes
-  let turnTimerSec = 30;
+  let matchFormat = prefs.matchFormat || 'single';
+  let totalBoards = Engine.getMatchFormat(matchFormat).totalBoards;
+  let durationSec = Engine.getMatchFormat(matchFormat).durationSec;
+  let boardNum = 1;
+  let seriesWins = [0, 0];
+  let seriesPoints = [0, 0];
+  let shotTimes = [prefs.shotTimeP0, prefs.shotTimeP1];
+  let matchTimeLeft = durationSec;
+  let turnTimerSec = shotTimes[0] || 0;
   let turnTimerAcc = 0;
+  let matchClockAcc = 0;
+  let localClockArmed = false;
+  let localPaused = false;
+  let waitingForFriend = false;
+  let pendingAutoWhatsApp = false;
+  let nextBoardLocalTimer = null;
   let lockedAim = null; // { dx, dz, power }
   let activeShareTab = 'apk'; // 'apk' | 'room'
   let pendingDeepJoin = null;
@@ -1087,13 +1107,56 @@
 
   // ---------- Main 3D Render Loop ----------
   function renderFrame(dt) {
-    // Countdown timer during active aim turn
-    if (match.phase === 'aim') {
-      turnTimerAcc += dt;
-      if (turnTimerAcc >= 1) {
-        turnTimerAcc -= 1;
-        turnTimerSec = Math.max(0, turnTimerSec - 1);
-        updateTurnTimerUI();
+    // Match clock & individual per-player shot timer
+    if ((mode === 'ai' || mode === 'local') && localClockArmed && !localPaused && match.phase !== 'gameover') {
+      if (durationSec > 0 && matchTimeLeft > 0) {
+        matchClockAcc += dt;
+        if (matchClockAcc >= 1) {
+          matchClockAcc -= 1;
+          matchTimeLeft = Math.max(0, matchTimeLeft - 1);
+          updateTurnTimerUI();
+          if (matchTimeLeft <= 0 && match.phase !== 'simulating') {
+            finishLocalTimedMatch();
+          }
+        }
+      }
+      if (match.phase === 'aim' && shotTimes[match.turn] > 0) {
+        turnTimerAcc += dt;
+        if (turnTimerAcc >= 1) {
+          turnTimerAcc -= 1;
+          turnTimerSec = Math.max(0, turnTimerSec - 1);
+          if (turnTimerSec > 0 && turnTimerSec <= 3) AudioFX.playSlideTick();
+          if (turnTimerSec <= 0) {
+            const timedOut = match.turn;
+            const limit = shotTimes[timedOut];
+            const tRes = match.skipTurnTimeout();
+            if (tRes.ok) {
+              turnTimerSec = shotTimes[match.turn] || 0;
+              turnTimerAcc = 0;
+              lockedAim = null;
+              draggingAim = false;
+              aiSlideAnim = null;
+              if (aiTimer) { clearTimeout(aiTimer); aiTimer = null; }
+              showToast(`⏱️ Time's up (${limit}s)! Turn skipped`);
+              haptic(35);
+              updateHUD();
+              if (mode === 'ai' && match.turn === 1) scheduleAITurn();
+            }
+          } else {
+            updateTurnTimerUI();
+          }
+        }
+      }
+    } else if (mode === 'online' || mode === 'spectator') {
+      // Server sends authoritative CLOCK_SYNC every 1s; keep HUD smooth
+      if (match.phase === 'aim' && !waitingForFriend && shotTimes[match.turn] > 0) {
+        turnTimerAcc += dt;
+        if (turnTimerAcc >= 1) {
+          turnTimerAcc -= 1;
+          turnTimerSec = Math.max(0, turnTimerSec - 1);
+          if (turnTimerSec > 0 && turnTimerSec <= 3) AudioFX.playSlideTick();
+          updateTurnTimerUI();
+        }
       }
     }
 
@@ -1343,6 +1406,10 @@
       wsSend({ type: 'STRIKE', sx, dx, dz, power });
       return;
     }
+    // Arm match & individual shot clocks once play starts
+    if ((mode === 'ai' || mode === 'local') && !localClockArmed) {
+      localClockArmed = true;
+    }
     // Save undo snapshot for solo offline modes
     if (mode === 'ai' || mode === 'challenge') {
       undoStack = {
@@ -1391,21 +1458,110 @@
   canvas.addEventListener('pointerup', onPointerUp);
   canvas.addEventListener('pointercancel', onPointerUp);
 
-  // ---------- Turn Resolution, Streaks & Timer ----------
+  // ---------- Turn Resolution, Streaks, Rounds & Shot Timers ----------
+  function formatClock(sec) {
+    const s = Math.max(0, Math.floor(sec || 0));
+    const m = Math.floor(s / 60);
+    const r = s % 60;
+    return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+  }
+
+  function formatShotSummary(stArr) {
+    const a = stArr && stArr[0] ? `${stArr[0]}s` : 'Off';
+    const b = stArr && stArr[1] ? `${stArr[1]}s` : 'Off';
+    return a === b ? (a === 'Off' ? 'Off' : `${a}/shot`) : `P1 ${a} · P2 ${b}`;
+  }
+
   function updateTurnTimerUI() {
     const el = $('turnTimerPill');
+    const t0 = $('timerP0');
+    const t1 = $('timerP1');
+    const isOfflineIdle = (mode === 'ai' || mode === 'local') && !localClockArmed;
+
+    const showP0 = shotTimes[0] > 0 && mode !== 'challenge' && !waitingForFriend;
+    const showP1 = shotTimes[1] > 0 && mode !== 'challenge' && !waitingForFriend;
+    if (t0) {
+      t0.classList.toggle('hidden', !showP0);
+      const active0 = match.phase === 'aim' && match.turn === 0;
+      const val0 = active0 ? Math.max(0, turnTimerSec) : shotTimes[0];
+      t0.textContent = `⏱ ${val0}s`;
+      t0.classList.toggle('active', active0 && !isOfflineIdle);
+      t0.classList.toggle('urgent', active0 && !isOfflineIdle && val0 <= 3);
+    }
+    if (t1) {
+      t1.classList.toggle('hidden', !showP1);
+      const active1 = match.phase === 'aim' && match.turn === 1;
+      const val1 = active1 ? Math.max(0, turnTimerSec) : shotTimes[1];
+      t1.textContent = `⏱ ${val1}s`;
+      t1.classList.toggle('active', active1 && !isOfflineIdle);
+      t1.classList.toggle('urgent', active1 && !isOfflineIdle && val1 <= 3);
+    }
+
+    const sp = $('hudSeriesPill');
+    if (sp) {
+      const showSeries = mode !== 'challenge' && !tournamentActive && (totalBoards > 1 || durationSec > 0);
+      sp.classList.toggle('hidden', !showSeries);
+      if (showSeries) {
+        sp.textContent = totalBoards > 1
+          ? `🏆 Round ${boardNum}/${totalBoards} · ${seriesWins[0]}–${seriesWins[1]}`
+          : `⏱ ${formatClock(matchTimeLeft)} · Pts ${seriesPoints[0] + (match.points[0] || 0)}–${seriesPoints[1] + (match.points[1] || 0)}`;
+      }
+    }
+    const msRow = $('metaSeriesRow');
+    if (msRow) {
+      const showMetaS = mode !== 'challenge' && !tournamentActive && (totalBoards > 1 || durationSec > 0);
+      msRow.classList.toggle('hidden', !showMetaS);
+      if (showMetaS && $('metaSeries')) {
+        $('metaSeries').textContent = totalBoards > 1
+          ? `Round ${boardNum}/${totalBoards} · ${seriesWins[0]}–${seriesWins[1]}`
+          : `${formatClock(matchTimeLeft)} · Pts ${seriesPoints[0] + (match.points[0] || 0)}–${seriesPoints[1] + (match.points[1] || 0)}`;
+      }
+    }
+
     if (!el) return;
+    el.classList.remove('urgent');
+    if (waitingForFriend && roomCode) {
+      el.textContent = 'WAITING FRIEND…';
+      return;
+    }
     if (match.phase === 'gameover') {
       el.textContent = 'GAME OVER';
       return;
     }
-    const s = String(turnTimerSec).padStart(2, '0');
+    if (localPaused && (mode === 'ai' || mode === 'local')) {
+      el.textContent = 'PAUSED';
+      return;
+    }
+    const activeLim = shotTimes[match.turn] || 0;
     const who = canLocalControl() ? 'YOUR TURN' : (mode === 'spectator' ? `P${match.turn + 1} TURN` : 'OPPONENT');
-    el.textContent = `${who} • 0:${s}`;
+    if (mode === 'challenge' || activeLim <= 0) {
+      el.textContent = `${who}`;
+    } else {
+      const val = Math.max(0, turnTimerSec);
+      el.textContent = `${who} • 0:${String(val).padStart(2, '0')}`;
+      if (match.phase === 'aim' && !isOfflineIdle && val <= 3) {
+        el.classList.add('urgent');
+      }
+    }
+  }
+
+  function finishLocalTimedMatch() {
+    if (match.phase === 'gameover') return;
+    seriesPoints[0] += match.points[0] || 0;
+    seriesPoints[1] += match.points[1] || 0;
+    if (aiTimer) { clearTimeout(aiTimer); aiTimer = null; }
+    aiSlideAnim = null;
+    const winner = seriesPoints[0] > seriesPoints[1]
+      ? 0
+      : (seriesPoints[1] > seriesPoints[0] ? 1 : (seriesWins[0] >= seriesWins[1] ? 0 : 1));
+    match.phase = 'gameover';
+    match.winner = winner;
+    updateHUD();
+    showVictoryModal(winner, 'time_up');
   }
 
   function handleTurnSettled(summary) {
-    turnTimerSec = 30;
+    turnTimerSec = shotTimes[match.turn] || 0;
     turnTimerAcc = 0;
     shotWasBoost = false;
     // Recharge 1 Power Shot every 3 shots in local modes
@@ -1441,6 +1597,44 @@
     updateHUD();
 
     if (match.phase === 'gameover') {
+      if (mode === 'online' || mode === 'spectator') {
+        // Server handles BOARD_OVER / MATCH_OVER authoritatively
+        return;
+      }
+      if ((mode === 'ai' || mode === 'local') && !tournamentActive && (totalBoards > 1 || durationSec > 0)) {
+        if (match.winner === 0 || match.winner === 1) seriesWins[match.winner] += 1;
+        seriesPoints[0] += match.points[0] || 0;
+        seriesPoints[1] += match.points[1] || 0;
+        const moreBoards = (totalBoards > 1 && boardNum < totalBoards) || (durationSec > 0 && matchTimeLeft > 0);
+        if (moreBoards) {
+          showToast(`Round ${boardNum}${totalBoards > 1 ? '/' + totalBoards : ''} complete! Next round…`);
+          if (nextBoardLocalTimer) clearTimeout(nextBoardLocalTimer);
+          nextBoardLocalTimer = setTimeout(() => {
+            nextBoardLocalTimer = null;
+            boardNum += 1;
+            const startTurn = (boardNum - 1) % 2;
+            match = new Engine.CarromMatch({ ruleMode: prefs.ruleMode, arenaId: prefs.arenaId, x2Pocket: Math.floor(Math.random() * 4), startTurn });
+            turnTimerSec = shotTimes[match.turn] || 0;
+            turnTimerAcc = 0;
+            boardCacheKey = '';
+            updateHUD();
+            showToast(`Round ${boardNum}${totalBoards > 1 ? '/' + totalBoards : ''} — Break!`);
+            if (mode === 'ai' && match.turn === 1) scheduleAITurn();
+          }, 2600);
+          return;
+        }
+        const overallWinner = totalBoards > 1
+          ? (seriesWins[0] > seriesWins[1] ? 0 : (seriesWins[1] > seriesWins[0] ? 1 : (seriesPoints[0] >= seriesPoints[1] ? 0 : 1)))
+          : (seriesPoints[0] > seriesPoints[1] ? 0 : (seriesPoints[1] > seriesPoints[0] ? 1 : (seriesWins[0] >= seriesWins[1] ? 0 : 1)));
+        match.winner = overallWinner;
+        if (mode === 'ai' && overallWinner === 0) {
+          progress.matchesWon = (progress.matchesWon || 0) + 1;
+          saveProgress();
+        }
+        showVictoryModal(overallWinner, durationSec > 0 ? 'time_up' : 'completed');
+        return;
+      }
+
       if (mode === 'ai' && match.winner === 0) {
         progress.matchesWon = (progress.matchesWon || 0) + 1;
         if (tournamentActive && tournamentRound === Engine.TOURNAMENT_ROUNDS.length) {
@@ -1457,12 +1651,13 @@
 
   function scheduleAITurn() {
     if (aiTimer) clearTimeout(aiTimer);
+    const fast = shotTimes[1] > 0 && shotTimes[1] <= 6;
     aiTimer = setTimeout(() => {
       aiTimer = null;
-      if (mode !== 'ai' || match.phase !== 'aim' || match.turn !== 1) return;
+      if (mode !== 'ai' || match.phase !== 'aim' || match.turn !== 1 || localPaused) return;
       const shot = Engine.computeAIShot(match, 1, prefs.aiDiff);
-      aiSlideAnim = { startX: match.striker.x, targetX: shot.sx, elapsed: 0, duration: 0.95, shot };
-    }, 650);
+      aiSlideAnim = { startX: match.striker.x, targetX: shot.sx, elapsed: 0, duration: fast ? 0.60 : 0.95, shot };
+    }, fast ? 320 : 650);
   }
 
   // ---------- HUD & Tool Pills ----------
@@ -1613,6 +1808,8 @@
     $('metaArena').textContent = arena.name;
     if ($('metaCamera')) $('metaCamera').textContent = prefs.view3D ? '3D Royal' : '2D Top';
     $('metaX2').textContent = match.x2Pocket >= 0 ? `Corner ${match.x2Pocket + 1}` : 'Off';
+    if ($('metaFormat')) $('metaFormat').textContent = mode === 'challenge' ? 'Trick Shot' : Engine.getMatchFormat(matchFormat).label;
+    if ($('metaShotClock')) $('metaShotClock').textContent = mode === 'challenge' ? 'Off' : formatShotSummary(shotTimes);
     $('metaWatchers').textContent = String(watchCount);
     const maxStars = (Engine.TRICK_SHOTS || []).length * 3;
     const totalStars = getTotalChallengeStars();
@@ -1625,6 +1822,16 @@
     $('metaRttRow').classList.toggle('hidden', !wsOpen || rttMs === null);
     if (rttMs !== null) $('metaRtt').textContent = `${rttMs} ms`;
 
+    const wb = $('waitingRoomBanner');
+    if (wb) {
+      const showWait = waitingForFriend && !!roomCode && mode === 'online';
+      wb.classList.toggle('hidden', !showWait);
+      if (showWait) {
+        if ($('waitRoomTitle')) $('waitRoomTitle').textContent = activeOtp ? `Waiting for friend · OTP ${formatOtp(activeOtp)}` : `Waiting for friend · Room ${roomCode}`;
+        if ($('waitRoomSummary')) $('waitRoomSummary').textContent = `${Engine.getMatchFormat(matchFormat).label} · ${formatShotSummary(shotTimes)} · ${arena.name}`;
+      }
+    }
+
     const canShoot = canLocalControl();
     strikerSlider.disabled = !canShoot;
     if ($('btnStrikeNow')) $('btnStrikeNow').disabled = !canShoot;
@@ -1636,6 +1843,13 @@
       $('btnToggle3D').classList.toggle('active', prefs.view3D);
     }
     if ($('btnBankAim')) $('btnBankAim').classList.toggle('active', prefs.bankAim);
+    if ($('btnFlipBoard')) $('btnFlipBoard').classList.toggle('active', flipView && mode === 'local');
+    if ($('btnPauseTimer')) {
+      const showPause = (mode === 'ai' || mode === 'local') && localClockArmed && match.phase !== 'gameover' && (durationSec > 0 || shotTimes[0] > 0 || shotTimes[1] > 0);
+      $('btnPauseTimer').classList.toggle('hidden', !showPause);
+      $('btnPauseTimer').textContent = localPaused ? '▶️ Resume' : '⏸️ Pause';
+      $('btnPauseTimer').classList.toggle('active', localPaused);
+    }
     if ($('btnPowerShot')) {
       const canBoost = mode !== 'online' && mode !== 'spectator' && powerCharges > 0;
       $('btnPowerShot').disabled = !canBoost;
@@ -1647,6 +1861,7 @@
     }
 
     if (match.phase === 'gameover') $('turnHint').textContent = 'Finished';
+    else if (waitingForFriend && roomCode) $('turnHint').textContent = 'Share room link on WhatsApp!';
     else if (match.phase === 'simulating') $('turnHint').textContent = 'Coins moving…';
     else if (mode === 'spectator') $('turnHint').textContent = `Watching P${match.turn + 1}`;
     else if (canShoot) $('turnHint').textContent = powerArmed ? '⚡ Power Shot Ready!' : 'Drag to Aim • Release to Strike';
@@ -1660,7 +1875,7 @@
     renderChallengeBar();
   }
 
-  function showVictoryModal(winner) {
+  function showVictoryModal(winner, reason) {
     AudioFX.playWin();
     haptic(80);
     const starsEl = $('victoryStars');
@@ -1709,16 +1924,36 @@
     } else {
       const wName = (players[winner] && players[winner].name) || `Player ${winner + 1}`;
       $('victoryTitle').textContent = mode === 'online' ? (winner === mySeat ? 'Victory! You Won!' : `${wName} Wins`) : `${wName} Wins!`;
-      $('victorySub').textContent = `Finished in ${match.shotCount} shots.`;
+      if (totalBoards > 1) {
+        $('victorySub').textContent = `${Engine.getMatchFormat(matchFormat).label} Complete · Rounds ${seriesWins[0]}–${seriesWins[1]} · Total Pts ${seriesPoints[0]}–${seriesPoints[1]}`;
+        $('vicScore0').textContent = `${seriesWins[0]}R (${seriesPoints[0]})`;
+        $('vicScore1').textContent = `${seriesWins[1]}R (${seriesPoints[1]})`;
+      } else if (durationSec > 0) {
+        $('victorySub').textContent = `${reason === 'time_up' ? 'Time Up!' : 'Finished!'} · ${Engine.getMatchFormat(matchFormat).label} · Total Points`;
+        $('vicScore0').textContent = String(seriesPoints[0]);
+        $('vicScore1').textContent = String(seriesPoints[1]);
+      } else {
+        $('victorySub').textContent = `Finished in ${match.shotCount} shots.`;
+        $('vicScore0').textContent = String(match.points[0]);
+        $('vicScore1').textContent = String(match.points[1]);
+      }
       $('vicName0').textContent = players[0].name; $('vicName1').textContent = players[1].name;
-      $('vicScore0').textContent = String(match.points[0]); $('vicScore1').textContent = String(match.points[1]);
       $('btnRematch').textContent = mode === 'online' ? 'Request Rematch' : 'Play Again';
       $('btnRematch').dataset.action = 'rematch';
     }
     $('victoryModal').classList.remove('hidden');
   }
 
-  // ---------- Friend-Sharing Suite (QR + WhatsApp + Score Card PNG) ----------
+  // ---------- Friend-Sharing Suite (QR + WhatsApp + Private Room Link + Score Card PNG) ----------
+  function getPrivateRoomUrl(code, otp) {
+    if (!code) return APK_RELEASE_URL;
+    const qParam = otp ? `?otp=${otp}` : `?join=${code}`;
+    if (!IS_ANDROID_APP && location.protocol.startsWith('http')) {
+      return `${location.origin}${location.pathname}${qParam}`;
+    }
+    return APK_RELEASE_URL;
+  }
+
   function getShareText(tab) {
     const pName = (prefs.name || 'Champion').trim();
     const maxStars = (Engine.TRICK_SHOTS || []).length * 3;
@@ -1729,17 +1964,25 @@
       const joinLink = (!IS_ANDROID_APP && location.protocol.startsWith('http'))
         ? `${location.origin}${location.pathname}${qParam}`
         : `Code: ${roomCode}`;
-      return `👑 Join my Carrom King 3D match!\n${otpLine}Room Code: ${roomCode}\n${joinLink}\nDownload Android APK: ${APK_RELEASE_URL}`;
+      const fmtLabel = Engine.getMatchFormat(matchFormat).label;
+      return `👑 Join my Carrom King 3D Private Room!\n${otpLine}Room Code: ${roomCode}\nFormat: ${fmtLabel} · Shot Timer: ${formatShotSummary(shotTimes)}\nDirect Link: ${joinLink}\nDownload Android APK (v1.2): ${APK_RELEASE_URL}`;
     }
-    return `👑 Play Carrom King 3D with me!\n${pName} · ${progress.cupsWon} 🏆 Cups · ${totalStars}/${maxStars} ★ Stars\nDownload Free Offline Android APK (v1.1.1):\n${APK_RELEASE_URL}`;
+    return `👑 Play Carrom King 3D with me!\n${pName} · ${progress.cupsWon} 🏆 Cups · ${totalStars}/${maxStars} ★ Stars\nDownload Free Offline Android APK (v1.2):\n${APK_RELEASE_URL}`;
+  }
+
+  function shareRoomOnWhatsApp() {
+    if (!roomCode) return showToast('Create a Private Room first');
+    const txt = getShareText('room');
+    if (window.AndroidBridge && typeof window.AndroidBridge.shareToWhatsApp === 'function') {
+      window.AndroidBridge.shareToWhatsApp(txt);
+      return;
+    }
+    window.open(`https://wa.me/?text=${encodeURIComponent(txt)}`, '_blank', 'noopener');
   }
 
   function getShareQrUrl(tab) {
     if (tab === 'room' && roomCode) {
-      if (!IS_ANDROID_APP && location.protocol.startsWith('http')) {
-        return `${location.origin}${location.pathname}${activeOtp ? `?otp=${activeOtp}` : `?join=${roomCode}`}`;
-      }
-      return APK_RELEASE_URL;
+      return getPrivateRoomUrl(roomCode, activeOtp);
     }
     return APK_RELEASE_URL;
   }
@@ -1751,7 +1994,7 @@
     $('shareMessageBox').value = getShareText(activeShareTab);
     $('shareQrCaption').textContent = (activeShareTab === 'room' && roomCode)
       ? (activeOtp ? `Scan OTP ${formatOtp(activeOtp)}` : `Scan to Join ${roomCode}`)
-      : 'Scan to Download APK v1.1.1';
+      : 'Scan to Download APK v1.2';
     if (QR) {
       QR.draw($('shareQrCanvas'), getShareQrUrl(activeShareTab), { size: 220, fg: '#2b160b', bg: '#fbf4e6', quiet: 3 });
     }
@@ -1800,7 +2043,7 @@
     g.textAlign = 'left'; g.fillStyle = '#e6c57a'; g.font = 'bold 19px sans-serif';
     g.fillText(`🏆 Cups: ${progress.cupsWon}    ★ Stars: ${getTotalChallengeStars()}/${Engine.TRICK_SHOTS.length * 3}    Wins: ${progress.matchesWon}`, 62, 386);
     g.fillStyle = '#c4b196'; g.font = '15px sans-serif';
-    g.fillText('Scan QR to play Carrom King 3D v1.1.1 on Android!', 62, 420);
+    g.fillText('Scan QR to play Carrom King 3D v1.2 on Android!', 62, 420);
 
     // Embedded scannable QR code
     if (QR) {
@@ -1809,7 +2052,7 @@
       g.fillStyle = '#fbf4e6'; g.fillRect(542, 130, 200, 200);
       g.drawImage(qrC, 542, 130);
       g.fillStyle = '#ffe18f'; g.font = 'bold 15px sans-serif'; g.textAlign = 'center';
-      g.fillText(activeShareTab === 'room' && roomCode ? (activeOtp ? `OTP: ${formatOtp(activeOtp)}` : `JOIN: ${roomCode}`) : 'GET APK v1.1.1', 642, 355);
+      g.fillText(activeShareTab === 'room' && roomCode ? (activeOtp ? `OTP: ${formatOtp(activeOtp)}` : `JOIN: ${roomCode}`) : 'GET APK v1.2', 642, 355);
     }
 
     const dataUrl = c.toDataURL('image/png');
@@ -1862,11 +2105,13 @@
     if (!pass) return '';
     const arenaName = Engine.getArena(pass.arenaId).name;
     const ruleLabel = pass.ruleMode === 'freestyle' ? 'Freestyle' : (pass.ruleMode === 'disc' ? 'Disc Pool' : 'Classic');
+    const fmtLabel = Engine.getMatchFormat(pass.matchFormat).label;
+    const timerLabel = formatShotSummary(pass.shotTimes);
     const minsLeft = Math.max(1, Math.round((pass.expiresAt - Date.now()) / 60000));
     const linkLine = (!IS_ANDROID_APP && location.protocol.startsWith('http'))
       ? `${location.origin}${location.pathname}?otp=${pass.otp}\n`
       : '';
-    return `🔐 Carrom King 3D — Online Multiplayer OTP\nGame OTP: ${formatOtp(pass.otp)} (Room: ${pass.code})\n${arenaName} · ${ruleLabel} · Prize ${Number(pass.prize || 2000).toLocaleString()}\nValid for ~${minsLeft} min\n${linkLine}APK v1.1.1: ${APK_RELEASE_URL}`;
+    return `🔐 Carrom King 3D — Online Multiplayer OTP\nGame OTP: ${formatOtp(pass.otp)} (Room: ${pass.code})\n${arenaName} · ${ruleLabel} · ${fmtLabel} · Timer: ${timerLabel}\nPrize: ${Number(pass.prize || 2000).toLocaleString()} · Valid ~${minsLeft} min\n${linkLine}APK v1.2: ${APK_RELEASE_URL}`;
   }
 
   function updateAdminServerRow() {
@@ -1967,16 +2212,53 @@
   // ---------- Start Matches ----------
   function resetMatchState() {
     if (aiTimer) clearTimeout(aiTimer);
+    if (nextBoardLocalTimer) { clearTimeout(nextBoardLocalTimer); nextBoardLocalTimer = null; }
     aiSlideAnim = null; remoteAim = null; lockedAim = null;
     undoStack = null; powerCharges = 1; powerArmed = false;
-    turnTimerSec = 30; turnTimerAcc = 0; shotWasBoost = false;
+    localPaused = false; waitingForFriend = false;
+    turnTimerAcc = 0; matchClockAcc = 0; shotWasBoost = false;
     trails.clear(); particles.length = 0; dropAnims.length = 0; floatTexts.length = 0;
     boardCacheKey = '';
+  }
+
+  function applyRoomMeta(msg) {
+    if (!msg) return;
+    if (msg.matchFormat) {
+      const fmt = Engine.getMatchFormat(msg.matchFormat);
+      matchFormat = fmt.id;
+      totalBoards = typeof msg.totalBoards === 'number' ? msg.totalBoards : fmt.totalBoards;
+      durationSec = typeof msg.durationSec === 'number' ? msg.durationSec : fmt.durationSec;
+    }
+    if (Array.isArray(msg.shotTimes)) {
+      shotTimes = [Number(msg.shotTimes[0]) || 0, Number(msg.shotTimes[1]) || 0];
+    }
+    if (typeof msg.shotTimeLeft === 'number') {
+      turnTimerSec = msg.shotTimeLeft;
+      turnTimerAcc = 0;
+    }
+    if (typeof msg.matchTimeLeft === 'number') {
+      matchTimeLeft = msg.matchTimeLeft;
+    }
+    if (typeof msg.boardNum === 'number') boardNum = msg.boardNum;
+    if (Array.isArray(msg.seriesWins)) seriesWins = [msg.seriesWins[0] || 0, msg.seriesWins[1] || 0];
+    if (Array.isArray(msg.seriesPoints)) seriesPoints = [msg.seriesPoints[0] || 0, msg.seriesPoints[1] || 0];
   }
 
   function startLocalMatch(newMode) {
     if (mode === 'online' || mode === 'spectator') wsSend({ type: 'ROOM_LEAVE' });
     resetMatchState();
+    const fmt = Engine.getMatchFormat(prefs.matchFormat);
+    matchFormat = fmt.id;
+    totalBoards = fmt.totalBoards;
+    durationSec = fmt.durationSec;
+    boardNum = 1;
+    seriesWins = [0, 0];
+    seriesPoints = [0, 0];
+    matchTimeLeft = fmt.durationSec;
+    shotTimes = [prefs.shotTimeP0, prefs.shotTimeP1];
+    turnTimerSec = shotTimes[0] || 0;
+    localClockArmed = true;
+
     tournamentActive = false; tournamentRound = 0; activeChallengeId = null;
     mode = newMode; flipView = false; mySeat = 0; roomCode = null; activeOtp = null; activePrize = 2000; reconnectToken = null; watchCount = 0;
     const cleanName = ($('playerNameInput').value || prefs.name || 'Champion').trim().slice(0, 20) || 'Champion';
@@ -1984,17 +2266,23 @@
     players = newMode === 'ai'
       ? [{ name: cleanName, strikerSkin: prefs.strikerSkin, avatar: 0 }, { name: `AI ${prefs.aiDiff.charAt(0).toUpperCase() + prefs.aiDiff.slice(1)}`, strikerSkin: 'obsidian', avatar: 1 }]
       : [{ name: `${cleanName} (W)`, strikerSkin: prefs.strikerSkin, avatar: 0 }, { name: 'Player 2 (B)', strikerSkin: 'emerald', avatar: 1 }];
-    match = new Engine.CarromMatch({ ruleMode: prefs.ruleMode, arenaId: prefs.arenaId, x2Pocket: Math.floor(Math.random() * 4) });
+    match = new Engine.CarromMatch({ ruleMode: prefs.ruleMode, arenaId: prefs.arenaId, x2Pocket: Math.floor(Math.random() * 4), startTurn: 0 });
     $('lobbyModal').classList.add('hidden'); $('victoryModal').classList.add('hidden');
     updateHUD();
     showSpeech('Good luck! 🤝');
-    showToast(`${Engine.getArena(prefs.arenaId).name} — Break!`);
-    addChatLine('', `Started ${prefs.ruleMode.toUpperCase()} match (${newMode === 'ai' ? 'vs AI' : 'Pass & Play'}).`, true);
+    showToast(`${fmt.label} · ${formatShotSummary(shotTimes)} — Break!`);
+    addChatLine('', `Started ${prefs.ruleMode.toUpperCase()} (${fmt.label}, ${formatShotSummary(shotTimes)}).`, true);
   }
 
   function startTournament(roundNum) {
     if (mode === 'online' || mode === 'spectator') wsSend({ type: 'ROOM_LEAVE' });
     resetMatchState();
+    matchFormat = 'single'; totalBoards = 1; durationSec = 0; boardNum = 1;
+    seriesWins = [0, 0]; seriesPoints = [0, 0]; matchTimeLeft = 0;
+    shotTimes = [prefs.shotTimeP0, prefs.shotTimeP1];
+    turnTimerSec = shotTimes[0] || 0;
+    localClockArmed = true;
+
     const rIdx = Math.max(1, Math.min(Engine.TOURNAMENT_ROUNDS.length, roundNum || 1)) - 1;
     const rInfo = Engine.TOURNAMENT_ROUNDS[rIdx];
     tournamentActive = true; tournamentRound = rInfo.round; activeChallengeId = null;
@@ -2013,6 +2301,10 @@
   function startChallenge(challengeId) {
     if (mode === 'online' || mode === 'spectator') wsSend({ type: 'ROOM_LEAVE' });
     resetMatchState();
+    matchFormat = 'single'; totalBoards = 1; durationSec = 0; boardNum = 1;
+    seriesWins = [0, 0]; seriesPoints = [0, 0]; matchTimeLeft = 0;
+    shotTimes = [0, 0]; turnTimerSec = 0; localClockArmed = false;
+
     tournamentActive = false; tournamentRound = 0; activeChallengeId = challengeId;
     mode = 'challenge'; flipView = false; mySeat = 0; roomCode = null; activeOtp = null; activePrize = 2000; watchCount = 0;
     const cleanName = ($('playerNameInput').value || prefs.name || 'Champion').trim().slice(0, 20) || 'Champion';
@@ -2090,9 +2382,14 @@
         break;
       case 'ROOM_CREATED':
         roomCode = msg.code; activeOtp = null; activePrize = 2000; reconnectToken = msg.reconnectToken; mySeat = 0; mode = 'online';
-        tournamentActive = false; activeChallengeId = null; flipView = false;
+        tournamentActive = false; activeChallengeId = null; flipView = false; waitingForFriend = true;
+        applyRoomMeta(msg);
         $('lobbyModal').classList.add('hidden');
-        addChatLine('', `Private room ${roomCode} created! Tap Invite to share.`, true);
+        addChatLine('', `Private room ${roomCode} (${Engine.getMatchFormat(matchFormat).label}, ${formatShotSummary(shotTimes)}) created! Share on WhatsApp to invite your friend.`, true);
+        if (pendingAutoWhatsApp) {
+          pendingAutoWhatsApp = false;
+          shareRoomOnWhatsApp();
+        }
         openShareModal('room');
         updateHUD();
         break;
@@ -2119,9 +2416,11 @@
           reconnectToken = msg.reconnectToken || reconnectToken;
           mySeat = 0;
           mode = 'online';
+          waitingForFriend = true;
           tournamentActive = false;
           activeChallengeId = null;
           flipView = false;
+          applyRoomMeta(msg.pass);
           updateHUD();
         }
         showToast(`🔑 OTP ${msg.pass ? formatOtp(msg.pass.otp) : ''} ready!`);
@@ -2151,9 +2450,11 @@
         if (msg.reconnectToken) reconnectToken = msg.reconnectToken;
         mySeat = typeof msg.seat === 'number' ? msg.seat : 0;
         mode = 'online';
+        waitingForFriend = true;
         tournamentActive = false;
         activeChallengeId = null;
         flipView = false;
+        applyRoomMeta(msg);
         $('lobbyModal').classList.add('hidden');
         $('adminModal').classList.add('hidden');
         updateHUD();
@@ -2163,11 +2464,12 @@
       case 'QUEUE_STATUS':
         searchingQueue = msg.state === 'searching';
         $('queueBanner').classList.toggle('hidden', !searchingQueue);
-        $('queueBannerText').textContent = searchingQueue ? `Searching ${msg.ruleMode} in ${Engine.getArena(msg.arenaId).name}…` : '';
+        $('queueBannerText').textContent = searchingQueue ? `Searching ${Engine.getMatchFormat(msg.matchFormat).shortLabel} · ${msg.ruleMode} in ${Engine.getArena(msg.arenaId).name}…` : '';
         break;
       case 'MATCH_START':
       case 'MATCH_RESTORED':
         resetMatchState(); searchingQueue = false; tournamentActive = false; activeChallengeId = null;
+        waitingForFriend = false;
         $('queueBanner').classList.add('hidden'); $('lobbyModal').classList.add('hidden');
         $('victoryModal').classList.add('hidden'); $('shareModal').classList.add('hidden');
         $('adminModal').classList.add('hidden');
@@ -2180,11 +2482,38 @@
         mySeat = typeof msg.seat === 'number' ? msg.seat : -1;
         flipView = mode === 'online' && mySeat === 1;
         players = msg.players || players;
+        applyRoomMeta(msg);
         match = new Engine.CarromMatch({ ruleMode: msg.ruleMode, arenaId: msg.arenaId, x2Pocket: msg.snapshot ? msg.snapshot.x2Pocket : 0 });
         if (msg.snapshot) match.loadSnapshot(msg.snapshot);
         boardCacheKey = ''; updateHUD();
         showSpeech('Good luck! 🤝');
-        showToast(msg.type === 'MATCH_RESTORED' ? 'Reconnected!' : (activeOtp ? `OTP ${formatOtp(activeOtp)} live!` : `Online match ${roomCode} started!`));
+        showToast(msg.type === 'MATCH_RESTORED' ? 'Reconnected!' : (activeOtp ? `OTP ${formatOtp(activeOtp)} live!` : `${Engine.getMatchFormat(matchFormat).label} started!`));
+        break;
+      case 'CLOCK_SYNC':
+        applyRoomMeta(msg);
+        updateTurnTimerUI();
+        break;
+      case 'TURN_TIMEOUT':
+        applyRoomMeta(msg);
+        if (msg.snapshot) match.loadSnapshot(msg.snapshot);
+        lockedAim = null; draggingAim = false; remoteAim = null;
+        showToast(`⏱️ P${(msg.timedOutSeat || 0) + 1} timed out! Turn skipped`);
+        updateHUD();
+        break;
+      case 'BOARD_OVER':
+        applyRoomMeta(msg);
+        if (msg.snapshot) match.loadSnapshot(msg.snapshot);
+        showToast(`Round ${boardNum}${totalBoards > 1 ? '/' + totalBoards : ''} complete! Next round in 3s…`);
+        updateHUD();
+        break;
+      case 'BOARD_START':
+        applyRoomMeta(msg);
+        trails.clear(); particles.length = 0; dropAnims.length = 0; floatTexts.length = 0;
+        lockedAim = null; remoteAim = null;
+        if (msg.snapshot) match.loadSnapshot(msg.snapshot);
+        boardCacheKey = '';
+        updateHUD();
+        showToast(`Round ${boardNum}${totalBoards > 1 ? '/' + totalBoards : ''} — Break!`);
         break;
       case 'SLIDE':
         if (match.striker && match.phase === 'aim') match.striker.x = msg.x;
@@ -2204,12 +2533,14 @@
         triggerFXFromStep(msg.hits, msg.pockets);
         break;
       case 'TURN_STATE':
+        applyRoomMeta(msg);
         if (msg.snapshot) match.loadSnapshot(msg.snapshot);
         handleTurnSettled(msg.summary);
         break;
       case 'MATCH_OVER':
+        applyRoomMeta(msg);
         if (msg.snapshot) match.loadSnapshot(msg.snapshot);
-        updateHUD(); showVictoryModal(msg.winner);
+        updateHUD(); showVictoryModal(msg.winner, msg.reason);
         break;
       case 'SPECTATOR_COUNT':
         watchCount = msg.watchCount || 0; $('metaWatchers').textContent = String(watchCount);
@@ -2352,12 +2683,64 @@
     $('btnMute').textContent = AudioFX.isMuted() ? '🔇' : '🔊';
     $('btnMute').addEventListener('click', () => { $('btnMute').textContent = AudioFX.toggleMute() ? '🔇' : '🔊'; });
 
-    $('btnOpenLobby').addEventListener('click', () => { buildChallengePicker(); $('lobbyModal').classList.remove('hidden'); });
+    // Match Format (Single, 4 Rounds, 6 Rounds, 10 Min, 15 Min)
+    const fmtSeg = $('matchFormatSeg');
+    if (fmtSeg) {
+      fmtSeg.querySelectorAll('button').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.format === prefs.matchFormat);
+        btn.addEventListener('click', () => {
+          prefs.matchFormat = btn.dataset.format;
+          savePrefs();
+          fmtSeg.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b === btn));
+        });
+      });
+    }
+
+    // Individual 2-Player Shot Timer controls (default 5s each)
+    const syncShotTimerControls = () => {
+      if ($('shotTimeP0Select')) $('shotTimeP0Select').value = String(prefs.shotTimeP0);
+      if ($('shotTimeP1Select')) $('shotTimeP1Select').value = String(prefs.shotTimeP1);
+      const presetEl = $('shotPresetSeg');
+      if (presetEl) {
+        const same = prefs.shotTimeP0 === prefs.shotTimeP1;
+        presetEl.querySelectorAll('button').forEach((b) => {
+          b.classList.toggle('active', same && Number(b.dataset.sec) === prefs.shotTimeP0);
+        });
+      }
+    };
+    syncShotTimerControls();
+    if ($('shotPresetSeg')) {
+      $('shotPresetSeg').querySelectorAll('button').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const sec = Number(btn.dataset.sec) || 0;
+          prefs.shotTimeP0 = sec;
+          prefs.shotTimeP1 = sec;
+          savePrefs();
+          syncShotTimerControls();
+        });
+      });
+    }
+    if ($('shotTimeP0Select')) {
+      $('shotTimeP0Select').addEventListener('change', () => {
+        prefs.shotTimeP0 = Number($('shotTimeP0Select').value) || 0;
+        savePrefs();
+        syncShotTimerControls();
+      });
+    }
+    if ($('shotTimeP1Select')) {
+      $('shotTimeP1Select').addEventListener('change', () => {
+        prefs.shotTimeP1 = Number($('shotTimeP1Select').value) || 0;
+        savePrefs();
+        syncShotTimerControls();
+      });
+    }
+
+    $('btnOpenLobby').addEventListener('click', () => { buildChallengePicker(); syncShotTimerControls(); $('lobbyModal').classList.remove('hidden'); });
     $('btnCloseLobby').addEventListener('click', () => $('lobbyModal').classList.add('hidden'));
     $('btnLeaderboard').addEventListener('click', openLeaderboard);
     $('btnCloseLb').addEventListener('click', () => $('leaderboardModal').classList.add('hidden'));
 
-    // New Tool Pill buttons & STRIKE! button
+    // Tool Pill buttons & STRIKE! button
     $('btnToggle3D').addEventListener('click', () => {
       prefs.view3D = !prefs.view3D; savePrefs(); boardCacheKey = ''; updateHUD();
       showToast(prefs.view3D ? '🎥 3D Royal View' : '🗺️ 2D Top View');
@@ -2371,13 +2754,28 @@
       prefs.bankAim = !prefs.bankAim; savePrefs(); updateHUD();
       showToast(prefs.bankAim ? '🎯 Bank Aim preview ON' : 'Bank Aim preview OFF');
     });
+    if ($('btnFlipBoard')) {
+      $('btnFlipBoard').addEventListener('click', () => {
+        flipView = !flipView; boardCacheKey = ''; updateHUD();
+        showToast(flipView ? '🔄 Board flipped' : '🔄 Default view');
+      });
+    }
+    if ($('btnPauseTimer')) {
+      $('btnPauseTimer').addEventListener('click', () => {
+        if (mode !== 'ai' && mode !== 'local') return;
+        localPaused = !localPaused;
+        updateHUD();
+        showToast(localPaused ? '⏸️ Timer paused' : '▶️ Timer resumed');
+        if (!localPaused && mode === 'ai' && match.turn === 1 && match.phase === 'aim') scheduleAITurn();
+      });
+    }
     $('btnUndoShot').addEventListener('click', () => {
       if (!undoStack || (mode !== 'ai' && mode !== 'challenge')) return;
       if (aiTimer) clearTimeout(aiTimer); aiSlideAnim = null; remoteAim = null;
       match.loadSnapshot(undoStack.snapshot);
       if (undoStack.challenge) match.challenge = undoStack.challenge;
       powerCharges = undoStack.powerCharges; powerArmed = false; undoStack = null;
-      trails.clear(); turnTimerSec = 30;
+      trails.clear(); turnTimerSec = shotTimes[match.turn] || 0; turnTimerAcc = 0;
       updateHUD(); showToast('↩️ Shot undone!');
     });
     $('btnStrikeNow').addEventListener('click', () => {
@@ -2387,11 +2785,23 @@
       else fireStrike(0.06, -1, 0.88); // Crisp default break shot!
     });
 
-    // Share Suite buttons
+    // Share Suite & Direct WhatsApp Private Room buttons
     const openShareApk = () => openShareModal(roomCode ? 'room' : 'apk');
     $('btnOpenShare').addEventListener('click', openShareApk);
     $('btnShareQuick').addEventListener('click', openShareApk);
     $('btnInviteRoom').addEventListener('click', () => openShareModal('room'));
+    if ($('btnRoomWhatsApp')) $('btnRoomWhatsApp').addEventListener('click', shareRoomOnWhatsApp);
+    if ($('btnWaitWhatsApp')) $('btnWaitWhatsApp').addEventListener('click', shareRoomOnWhatsApp);
+    if ($('btnWaitQr')) $('btnWaitQr').addEventListener('click', () => openShareModal('room'));
+    if ($('btnWaitCopy')) {
+      $('btnWaitCopy').addEventListener('click', () => {
+        if (!roomCode) return;
+        const txt = getShareText('room');
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(txt).then(() => showToast('Private room link copied!')).catch(() => showToast('Ready to copy'));
+        }
+      });
+    }
     $('btnVictoryShare').addEventListener('click', () => openShareModal('apk'));
     $('btnCloseShare').addEventListener('click', () => $('shareModal').classList.add('hidden'));
     $('tabShareApk').addEventListener('click', () => renderShareModal('apk'));
@@ -2441,8 +2851,13 @@
       else if (mode === 'ai' || mode === 'local') startLocalMatch(mode);
     });
     $('btnLeaveOrForfeit').addEventListener('click', () => {
-      if (mode === 'online' && match.phase !== 'gameover') wsSend({ type: 'FORFEIT' });
-      else { buildChallengePicker(); $('lobbyModal').classList.remove('hidden'); }
+      if (mode === 'online' && !waitingForFriend && match.phase !== 'gameover') wsSend({ type: 'FORFEIT' });
+      else {
+        if (mode === 'online' && waitingForFriend) wsSend({ type: 'ROOM_LEAVE' });
+        waitingForFriend = false;
+        buildChallengePicker();
+        $('lobbyModal').classList.remove('hidden');
+      }
     });
     $('btnRematch').addEventListener('click', () => {
       const act = $('btnRematch').dataset.action || 'rematch';
@@ -2471,15 +2886,32 @@
       if (!wsOpen) return showToast(IS_ANDROID_APP ? 'Connect LAN server first' : 'Connecting…');
       prefs.name = ($('playerNameInput').value || 'Champion').trim().slice(0, 20) || 'Champion'; savePrefs();
       wsSend({ type: 'HELLO', name: prefs.name, avatar: 0, lvl: 12, strikerSkin: prefs.strikerSkin });
-      wsSend({ type: 'QUEUE_JOIN', ruleMode: prefs.ruleMode, arenaId: prefs.arenaId });
+      wsSend({
+        type: 'QUEUE_JOIN',
+        ruleMode: prefs.ruleMode,
+        arenaId: prefs.arenaId,
+        matchFormat: prefs.matchFormat,
+        shotTimes: [prefs.shotTimeP0, prefs.shotTimeP1]
+      });
     });
     $('btnCancelQueue').addEventListener('click', () => wsSend({ type: 'QUEUE_LEAVE' }));
-    $('btnCreateRoom').addEventListener('click', () => {
+
+    const createPrivateRoomWithOptions = (autoWA) => {
       if (!wsOpen) return showToast(IS_ANDROID_APP ? 'Connect LAN server first' : 'Connecting…');
+      pendingAutoWhatsApp = !!autoWA;
       prefs.name = ($('playerNameInput').value || 'Champion').trim().slice(0, 20) || 'Champion'; savePrefs();
       wsSend({ type: 'HELLO', name: prefs.name, avatar: 0, lvl: 12, strikerSkin: prefs.strikerSkin });
-      wsSend({ type: 'ROOM_CREATE', ruleMode: prefs.ruleMode, arenaId: prefs.arenaId });
-    });
+      wsSend({
+        type: 'ROOM_CREATE',
+        ruleMode: prefs.ruleMode,
+        arenaId: prefs.arenaId,
+        matchFormat: prefs.matchFormat,
+        shotTimes: [prefs.shotTimeP0, prefs.shotTimeP1]
+      });
+    };
+    $('btnCreateRoom').addEventListener('click', () => createPrivateRoomWithOptions(false));
+    if ($('btnCreateRoomWA')) $('btnCreateRoomWA').addEventListener('click', () => createPrivateRoomWithOptions(true));
+
     $('btnJoinRoom').addEventListener('click', () => {
       if (!wsOpen) return showToast(IS_ANDROID_APP ? 'Connect LAN server first' : 'Connecting…');
       const raw = $('joinCodeInput').value;
@@ -2570,12 +3002,15 @@
     if ($('btnAdminCreateOtp')) {
       $('btnAdminCreateOtp').addEventListener('click', () => {
         if (!wsOpen || !isAdminAuthed) return showToast('Unlock Admin first');
+        const shotSec = Number($('adminShotTimeSelect') ? $('adminShotTimeSelect').value : 5);
         wsSend({
           type: 'ADMIN_CREATE_OTP',
           ruleMode: $('adminRuleSelect').value,
           arenaId: $('adminArenaSelect').value,
           prize: Number($('adminPrizeSelect').value) || 2000,
           expiresMin: Number($('adminExpSelect').value) || 30,
+          matchFormat: $('adminFormatSelect') ? $('adminFormatSelect').value : 'single',
+          shotTimes: [shotSec, shotSec],
           hostPlays: adminHostPlays,
           allowSpectators: $('adminSpecCheck').checked
         });

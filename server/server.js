@@ -124,12 +124,34 @@ function createCarromServer(options) {
       clearInterval(room.simTimer);
       room.simTimer = null;
     }
+    if (room.clockTimer) {
+      clearInterval(room.clockTimer);
+      room.clockTimer = null;
+    }
+    if (room.nextBoardTimer) {
+      clearTimeout(room.nextBoardTimer);
+      room.nextBoardTimer = null;
+    }
     for (let s = 0; s < 2; s++) {
       if (room.disconnectTimers[s]) {
         clearTimeout(room.disconnectTimers[s]);
         room.disconnectTimers[s] = null;
       }
     }
+  }
+
+  function getRoomMetaPayload(room) {
+    return {
+      matchFormat: room.matchFormat || 'single',
+      totalBoards: room.totalBoards || 0,
+      durationSec: room.durationSec || 0,
+      shotTimes: room.shotTimes ? [room.shotTimes[0], room.shotTimes[1]] : [0, 0],
+      shotTimeLeft: room.shotTimeLeft || 0,
+      matchTimeLeft: room.matchTimeLeft || 0,
+      boardNum: room.boardNum || 1,
+      seriesWins: room.seriesWins ? [room.seriesWins[0], room.seriesWins[1]] : [0, 0],
+      seriesPoints: room.seriesPoints ? [room.seriesPoints[0], room.seriesPoints[1]] : [0, 0]
+    };
   }
 
   function refreshOtpStatus(sess) {
@@ -150,6 +172,8 @@ function createCarromServer(options) {
       ruleMode: sess.ruleMode,
       arenaId: sess.arenaId,
       prize: sess.prize,
+      matchFormat: sess.matchFormat || 'single',
+      shotTimes: sess.shotTimes ? [sess.shotTimes[0], sess.shotTimes[1]] : [0, 0],
       hostPlays: !!sess.hostPlays,
       allowSpectators: sess.allowSpectators !== false,
       createdBy: sess.createdBy,
@@ -230,13 +254,14 @@ function createCarromServer(options) {
         room.disconnectTimers[prevSeat] = null;
         if (!room.disconnected[prevSeat] || !room.match || room.match.phase === 'gameover') return;
         const winSeat = 1 - prevSeat;
+        room.matchEnded = true;
         clearRoomTimers(room);
         room.match.phase = 'gameover';
         room.match.winner = winSeat;
         const snap = room.match.getFullSnapshot();
         recordMatchResult(room.players[winSeat], room.players[prevSeat], room.arenaId);
-        roomBroadcast(room, { type: 'TURN_STATE', summary: { outcome: 'forfeit', winner: winSeat, phase: 'gameover' }, snapshot: snap });
-        roomBroadcast(room, { type: 'MATCH_OVER', winner: winSeat, reason: 'disconnect', snapshot: snap });
+        roomBroadcast(room, { type: 'TURN_STATE', summary: { outcome: 'forfeit', winner: winSeat, phase: 'gameover' }, snapshot: snap, ...getRoomMetaPayload(room) });
+        roomBroadcast(room, { type: 'MATCH_OVER', winner: winSeat, reason: 'disconnect', snapshot: snap, ...getRoomMetaPayload(room) });
         if (room.otp) broadcastAdminState();
       }, reconnectGraceMs);
       room.disconnectTimers[prevSeat].unref();
@@ -256,27 +281,138 @@ function createCarromServer(options) {
         }
       } else if (room.match && room.match.phase !== 'gameover') {
         const winSeat = 1 - prevSeat;
+        room.matchEnded = true;
         clearRoomTimers(room);
         room.match.phase = 'gameover';
         room.match.winner = winSeat;
         const snap = room.match.getFullSnapshot();
         recordMatchResult(room.players[winSeat], room.players[prevSeat], room.arenaId);
-        roomBroadcast(room, { type: 'MATCH_OVER', winner: winSeat, reason: 'forfeit', snapshot: snap });
+        roomBroadcast(room, { type: 'MATCH_OVER', winner: winSeat, reason: 'forfeit', snapshot: snap, ...getRoomMetaPayload(room) });
       }
       if (room.otp) broadcastAdminState();
     }
   }
 
+  function finishTimedMatch(room) {
+    if (!room.match || room.matchEnded) return;
+    room.seriesPoints[0] += room.match.points[0] || 0;
+    room.seriesPoints[1] += room.match.points[1] || 0;
+    room.matchEnded = true;
+    clearRoomTimers(room);
+    const winner = room.seriesPoints[0] > room.seriesPoints[1]
+      ? 0
+      : (room.seriesPoints[1] > room.seriesPoints[0] ? 1 : (room.seriesWins[0] >= room.seriesWins[1] ? 0 : 1));
+    room.match.phase = 'gameover';
+    room.match.winner = winner;
+    const snap = room.match.getFullSnapshot();
+    recordMatchResult(room.players[winner], room.players[1 - winner], room.arenaId);
+    roomBroadcast(room, {
+      type: 'MATCH_OVER',
+      winner,
+      reason: 'time_up',
+      snapshot: snap,
+      ...getRoomMetaPayload(room)
+    });
+    if (room.otp) broadcastAdminState();
+  }
+
+  function startRoomClock(room) {
+    if (room.clockTimer) {
+      clearInterval(room.clockTimer);
+      room.clockTimer = null;
+    }
+    const hasMatchClock = room.durationSec > 0;
+    const hasShotClock = room.shotTimes[0] > 0 || room.shotTimes[1] > 0;
+    if (!hasMatchClock && !hasShotClock) return;
+
+    room.clockTimer = setInterval(() => {
+      if (!room.match || room.matchEnded) {
+        clearInterval(room.clockTimer);
+        room.clockTimer = null;
+        return;
+      }
+
+      if (hasMatchClock && room.matchTimeLeft > 0) {
+        room.matchTimeLeft = Math.max(0, room.matchTimeLeft - 1);
+        if (room.matchTimeLeft <= 0 && room.match.phase !== 'simulating') {
+          finishTimedMatch(room);
+          return;
+        }
+      }
+
+      if (room.match.phase === 'aim') {
+        const turnLimit = room.shotTimes[room.match.turn] || 0;
+        if (turnLimit > 0) {
+          room.shotTimeLeft = Math.max(0, (room.shotTimeLeft || turnLimit) - 1);
+          if (room.shotTimeLeft <= 0) {
+            const tRes = room.match.skipTurnTimeout();
+            if (tRes.ok) {
+              room.shotTimeLeft = room.shotTimes[room.match.turn] || 0;
+              roomBroadcast(room, {
+                type: 'TURN_TIMEOUT',
+                timedOutSeat: tRes.timedOutSeat,
+                nextTurn: tRes.nextTurn,
+                snapshot: room.match.getFullSnapshot(),
+                ...getRoomMetaPayload(room)
+              });
+              return;
+            }
+          }
+        }
+      }
+
+      roomBroadcast(room, {
+        type: 'CLOCK_SYNC',
+        turn: room.match.turn,
+        ...getRoomMetaPayload(room)
+      });
+    }, 1000);
+    room.clockTimer.unref();
+  }
+
+  function startNextBoardInRoom(room) {
+    room.nextBoardTimer = null;
+    if (room.matchEnded || !rooms.has(room.code) || !room.sockets[0] || !room.sockets[1]) return;
+    if (room.durationSec > 0 && room.matchTimeLeft <= 0) {
+      finishTimedMatch(room);
+      return;
+    }
+    room.boardNum += 1;
+    const x2Pocket = Math.floor(Math.random() * 4);
+    const startTurn = (room.boardNum - 1) % 2;
+    room.match = new Engine.CarromMatch({
+      ruleMode: room.ruleMode,
+      arenaId: room.arenaId,
+      x2Pocket,
+      startTurn
+    });
+    room.shotTimeLeft = room.shotTimes[room.match.turn] || 0;
+    roomBroadcast(room, {
+      type: 'BOARD_START',
+      snapshot: room.match.getFullSnapshot(),
+      ...getRoomMetaPayload(room)
+    });
+  }
+
   function startMatchInRoom(room) {
     clearRoomTimers(room);
+    room.boardNum = 1;
+    room.seriesWins = [0, 0];
+    room.seriesPoints = [0, 0];
+    room.matchTimeLeft = room.durationSec;
+    room.matchEnded = false;
+
     const x2Pocket = Math.floor(Math.random() * 4);
     room.match = new Engine.CarromMatch({
       ruleMode: room.ruleMode,
       arenaId: room.arenaId,
-      x2Pocket
+      x2Pocket,
+      startTurn: 0
     });
+    room.shotTimeLeft = room.shotTimes[0] || 0;
     room.rematchReady = [false, false];
     const snapshot = room.match.getFullSnapshot();
+    const meta = getRoomMetaPayload(room);
 
     for (let s = 0; s < 2; s++) {
       const sock = room.sockets[s];
@@ -293,7 +429,8 @@ function createCarromServer(options) {
         arenaId: room.arenaId,
         players: room.players,
         snapshot,
-        watchCount: room.spectators.size
+        watchCount: room.spectators.size,
+        ...meta
       });
     }
     for (const sp of room.spectators) {
@@ -308,9 +445,11 @@ function createCarromServer(options) {
         arenaId: room.arenaId,
         players: room.players,
         snapshot,
-        watchCount: room.spectators.size
+        watchCount: room.spectators.size,
+        ...meta
       });
     }
+    startRoomClock(room);
     if (room.otp) broadcastAdminState();
   }
 
@@ -319,6 +458,10 @@ function createCarromServer(options) {
     const code = makeRoomCode(rooms);
     const validRule = (ruleMode === 'freestyle' || ruleMode === 'disc') ? ruleMode : 'classic';
     const validArena = Engine.getArena(arenaId).id;
+    const fmt = Engine.getMatchFormat(optsExtra.matchFormat);
+    const shotTimes = optsExtra.shotTimes !== undefined
+      ? Engine.normalizeShotTimes(optsExtra.shotTimes)
+      : [0, 0];
     const seatHost = !!(hostWs && optsExtra.hostPlays !== false);
     const token0 = seatHost ? crypto.randomBytes(16).toString('hex') : null;
     const room = {
@@ -328,6 +471,16 @@ function createCarromServer(options) {
       allowSpectators: optsExtra.allowSpectators !== false,
       ruleMode: validRule,
       arenaId: validArena,
+      matchFormat: fmt.id,
+      totalBoards: fmt.totalBoards,
+      durationSec: fmt.durationSec,
+      shotTimes,
+      shotTimeLeft: shotTimes[0] || 0,
+      matchTimeLeft: fmt.durationSec,
+      boardNum: 1,
+      seriesWins: [0, 0],
+      seriesPoints: [0, 0],
+      matchEnded: false,
       sockets: [seatHost ? hostWs : null, null],
       players: [seatHost ? hostProfile : null, null],
       tokens: [token0, null],
@@ -336,6 +489,8 @@ function createCarromServer(options) {
       spectators: new Set(),
       match: null,
       simTimer: null,
+      clockTimer: null,
+      nextBoardTimer: null,
       rematchReady: [false, false],
       createdAt: Date.now()
     };
@@ -370,22 +525,69 @@ function createCarromServer(options) {
         clearInterval(room.simTimer);
         room.simTimer = null;
         const snapshot = room.match.getFullSnapshot();
+        if (snapshot.phase !== 'gameover') {
+          room.shotTimeLeft = room.shotTimes[room.match.turn] || 0;
+          roomBroadcast(room, {
+            type: 'TURN_STATE',
+            summary: res.summary,
+            snapshot,
+            ...getRoomMetaPayload(room)
+          });
+          if (room.durationSec > 0 && room.matchTimeLeft <= 0) {
+            finishTimedMatch(room);
+          }
+          return;
+        }
+
         roomBroadcast(room, {
           type: 'TURN_STATE',
           summary: res.summary,
-          snapshot
+          snapshot,
+          ...getRoomMetaPayload(room)
         });
-        if (snapshot.phase === 'gameover') {
-          const w = snapshot.winner;
-          if (w === 0 || w === 1) {
-            recordMatchResult(room.players[w], room.players[1 - w], room.arenaId);
+        if (snapshot.winner === 0 || snapshot.winner === 1) {
+          room.seriesWins[snapshot.winner] += 1;
+        }
+        room.seriesPoints[0] += snapshot.points[0] || 0;
+        room.seriesPoints[1] += snapshot.points[1] || 0;
+
+        const moreBoards = (room.totalBoards > 1 && room.boardNum < room.totalBoards)
+          || (room.durationSec > 0 && room.matchTimeLeft > 0);
+        if (moreBoards) {
+          roomBroadcast(room, {
+            type: 'BOARD_OVER',
+            boardWinner: snapshot.winner,
+            nextBoardInMs: 3000,
+            snapshot,
+            ...getRoomMetaPayload(room)
+          });
+          if (room.nextBoardTimer) clearTimeout(room.nextBoardTimer);
+          room.nextBoardTimer = setTimeout(() => startNextBoardInRoom(room), 3000);
+          room.nextBoardTimer.unref();
+        } else {
+          room.matchEnded = true;
+          clearRoomTimers(room);
+          let overallWinner = snapshot.winner;
+          if (room.totalBoards > 1) {
+            overallWinner = room.seriesWins[0] > room.seriesWins[1]
+              ? 0
+              : (room.seriesWins[1] > room.seriesWins[0] ? 1 : (room.seriesPoints[0] >= room.seriesPoints[1] ? 0 : 1));
+          } else if (room.durationSec > 0) {
+            overallWinner = room.seriesPoints[0] > room.seriesPoints[1]
+              ? 0
+              : (room.seriesPoints[1] > room.seriesPoints[0] ? 1 : (room.seriesWins[0] >= room.seriesWins[1] ? 0 : 1));
+          }
+          if (overallWinner === 0 || overallWinner === 1) {
+            recordMatchResult(room.players[overallWinner], room.players[1 - overallWinner], room.arenaId);
           }
           roomBroadcast(room, {
             type: 'MATCH_OVER',
-            winner: snapshot.winner,
-            reason: 'completed',
-            snapshot
+            winner: overallWinner,
+            reason: (room.durationSec > 0 && room.matchTimeLeft <= 0) ? 'time_up' : 'completed',
+            snapshot,
+            ...getRoomMetaPayload(room)
           });
+          if (room.otp) broadcastAdminState();
         }
       }
     }, 16);
@@ -424,14 +626,18 @@ function createCarromServer(options) {
       case 'ROOM_CREATE': {
         removeFromQueue(ws);
         leaveCurrentRoom(ws, false);
-        const room = createRoom(msg.ruleMode, msg.arenaId, ws, st.profile);
+        const room = createRoom(msg.ruleMode, msg.arenaId, ws, st.profile, {
+          matchFormat: msg.matchFormat,
+          shotTimes: msg.shotTimes
+        });
         sendJSON(ws, {
           type: 'ROOM_CREATED',
           code: room.code,
           seat: 0,
           reconnectToken: room.tokens[0],
           ruleMode: room.ruleMode,
-          arenaId: room.arenaId
+          arenaId: room.arenaId,
+          ...getRoomMetaPayload(room)
         });
         break;
       }
@@ -472,7 +678,8 @@ function createCarromServer(options) {
             arenaId: room.arenaId,
             players: room.players,
             snapshot: room.match ? room.match.getFullSnapshot() : null,
-            watchCount: room.spectators.size
+            watchCount: room.spectators.size,
+            ...getRoomMetaPayload(room)
           });
           roomBroadcast(room, { type: 'SPECTATOR_COUNT', watchCount: room.spectators.size });
           if (room.otp) broadcastAdminState();
@@ -485,15 +692,20 @@ function createCarromServer(options) {
         removeFromQueue(ws);
         const ruleMode = (msg.ruleMode === 'freestyle' || msg.ruleMode === 'disc') ? msg.ruleMode : 'classic';
         const arenaId = Engine.getArena(msg.arenaId).id;
+        const matchFormat = Engine.getMatchFormat(msg.matchFormat).id;
+        const shotTimes = msg.shotTimes !== undefined ? Engine.normalizeShotTimes(msg.shotTimes) : [0, 0];
 
-        // Pair with another waiting player matching ruleMode & arenaId
+        // Pair with another waiting player matching ruleMode, arenaId & matchFormat
         const matchIdx = queue.findIndex(
-          (q) => q.ws !== ws && q.ws.readyState === 1 && q.ruleMode === ruleMode && q.arenaId === arenaId
+          (q) => q.ws !== ws && q.ws.readyState === 1 && q.ruleMode === ruleMode && q.arenaId === arenaId && (q.matchFormat || 'single') === matchFormat
         );
         if (matchIdx !== -1) {
           const partner = queue.splice(matchIdx, 1)[0];
           const pState = clients.get(partner.ws);
-          const room = createRoom(ruleMode, arenaId, partner.ws, pState.profile);
+          const room = createRoom(ruleMode, arenaId, partner.ws, pState.profile, {
+            matchFormat,
+            shotTimes: partner.shotTimes || shotTimes
+          });
           room.sockets[1] = ws;
           room.players[1] = st.profile;
           room.tokens[1] = crypto.randomBytes(16).toString('hex');
@@ -502,8 +714,8 @@ function createCarromServer(options) {
           st.role = 'player';
           startMatchInRoom(room);
         } else {
-          queue.push({ ws, ruleMode, arenaId, joinedAt: Date.now() });
-          sendJSON(ws, { type: 'QUEUE_STATUS', state: 'searching', ruleMode, arenaId, queueSize: queue.length });
+          queue.push({ ws, ruleMode, arenaId, matchFormat, shotTimes, joinedAt: Date.now() });
+          sendJSON(ws, { type: 'QUEUE_STATUS', state: 'searching', ruleMode, arenaId, matchFormat, queueSize: queue.length });
         }
         break;
       }
@@ -627,7 +839,8 @@ function createCarromServer(options) {
           arenaId: room.arenaId,
           players: room.players,
           snapshot: room.match ? room.match.getFullSnapshot() : null,
-          watchCount: room.spectators.size
+          watchCount: room.spectators.size,
+          ...getRoomMetaPayload(room)
         });
         roomBroadcast(room, { type: 'OPPONENT_RECONNECTED', seat }, ws);
         break;
@@ -635,7 +848,7 @@ function createCarromServer(options) {
 
       case 'REMATCH': {
         const room = st.roomCode ? rooms.get(st.roomCode) : null;
-        if (!room || st.role !== 'player' || !room.match || room.match.phase !== 'gameover') return;
+        if (!room || st.role !== 'player' || !room.match || (!room.matchEnded && room.match.phase !== 'gameover')) return;
         room.rematchReady[st.seat] = true;
         if (room.rematchReady[0] && room.rematchReady[1]) {
           startMatchInRoom(room);
@@ -647,14 +860,15 @@ function createCarromServer(options) {
 
       case 'FORFEIT': {
         const room = st.roomCode ? rooms.get(st.roomCode) : null;
-        if (!room || st.role !== 'player' || !room.match || room.match.phase === 'gameover') return;
+        if (!room || st.role !== 'player' || !room.match || room.matchEnded || room.match.phase === 'gameover') return;
+        room.matchEnded = true;
         clearRoomTimers(room);
         const winSeat = 1 - st.seat;
         room.match.phase = 'gameover';
         room.match.winner = winSeat;
         const snap = room.match.getFullSnapshot();
         recordMatchResult(room.players[winSeat], room.players[st.seat], room.arenaId);
-        roomBroadcast(room, { type: 'MATCH_OVER', winner: winSeat, reason: 'forfeit', snapshot: snap });
+        roomBroadcast(room, { type: 'MATCH_OVER', winner: winSeat, reason: 'forfeit', snapshot: snap, ...getRoomMetaPayload(room) });
         if (room.otp) broadcastAdminState();
         break;
       }
@@ -727,6 +941,8 @@ function createCarromServer(options) {
         const expiresMin = Number.isFinite(rawExp) ? Math.max(5, Math.min(240, Math.round(rawExp))) : 30;
         const hostPlays = !!msg.hostPlays;
         const allowSpectators = msg.allowSpectators !== false;
+        const matchFormat = Engine.getMatchFormat(msg.matchFormat).id;
+        const shotTimes = msg.shotTimes !== undefined ? Engine.normalizeShotTimes(msg.shotTimes) : [0, 0];
         if (hostPlays) {
           removeFromQueue(ws);
           leaveCurrentRoom(ws, false);
@@ -737,7 +953,7 @@ function createCarromServer(options) {
           msg.arenaId,
           hostPlays ? ws : null,
           hostPlays ? st.profile : null,
-          { otp, prize, allowSpectators, hostPlays }
+          { otp, prize, allowSpectators, hostPlays, matchFormat, shotTimes }
         );
         const sess = {
           otp,
@@ -745,6 +961,8 @@ function createCarromServer(options) {
           ruleMode: room.ruleMode,
           arenaId: room.arenaId,
           prize: room.prize,
+          matchFormat: room.matchFormat,
+          shotTimes: [room.shotTimes[0], room.shotTimes[1]],
           hostPlays,
           allowSpectators,
           createdBy: st.profile.name,
@@ -816,7 +1034,8 @@ function createCarromServer(options) {
             ruleMode: room.ruleMode,
             arenaId: room.arenaId,
             prize: room.prize,
-            expiresAt: sess.expiresAt
+            expiresAt: sess.expiresAt,
+            ...getRoomMetaPayload(room)
           });
           return;
         }
@@ -840,7 +1059,8 @@ function createCarromServer(options) {
             ruleMode: room.ruleMode,
             arenaId: room.arenaId,
             prize: room.prize,
-            expiresAt: sess.expiresAt
+            expiresAt: sess.expiresAt,
+            ...getRoomMetaPayload(room)
           });
           broadcastAdminState();
         } else if (!room.match && !room.sockets[1]) {
@@ -870,7 +1090,8 @@ function createCarromServer(options) {
             arenaId: room.arenaId,
             players: room.players,
             snapshot: room.match ? room.match.getFullSnapshot() : null,
-            watchCount: room.spectators.size
+            watchCount: room.spectators.size,
+            ...getRoomMetaPayload(room)
           });
           roomBroadcast(room, { type: 'SPECTATOR_COUNT', watchCount: room.spectators.size });
           broadcastAdminState();
@@ -984,7 +1205,7 @@ function createCarromServer(options) {
     }
 
     if (reqPath === '/download/carrom-king.apk') {
-      const apkPath = path.resolve(__dirname, '../dist/carrom-king-v1.1.1.apk');
+      const apkPath = path.resolve(__dirname, '../dist/carrom-king-v1.2.apk');
       fs.stat(apkPath, (err, stat) => {
         if (err || !stat.isFile()) {
           res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -993,7 +1214,7 @@ function createCarromServer(options) {
         }
         res.writeHead(200, {
           'Content-Type': 'application/vnd.android.package-archive',
-          'Content-Disposition': 'attachment; filename="carrom-king-v1.1.1.apk"',
+          'Content-Disposition': 'attachment; filename="carrom-king-v1.2.apk"',
           'Content-Length': stat.size,
           'Cache-Control': 'no-cache'
         });

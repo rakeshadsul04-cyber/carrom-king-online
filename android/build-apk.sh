@@ -6,7 +6,7 @@ ANDROID_DIR="${ROOT_DIR}/android"
 BUILD_DIR="${ANDROID_DIR}/build"
 ASSETS_DIR="${ANDROID_DIR}/assets"
 DIST_DIR="${ROOT_DIR}/dist"
-OUT_APK="${DIST_DIR}/carrom-king-v1.2.apk"
+OUT_APK="${DIST_DIR}/carrom-king-v1.3.apk"
 KEYSTORE="${ANDROID_DIR}/carrom-king.keystore"
 
 SDK_ROOT="${ANDROID_HOME:-/opt/android-sdk}"

@@ -18,7 +18,7 @@
   const POCKET_POS = 4.40;
   const POCKET_RADIUS = 0.54;
   const POCKET_CAPTURE_COIN = 0.52;
-  const POCKET_CAPTURE_STRIKER = 0.47;
+  const POCKET_CAPTURE_STRIKER = 0.50;
   const POCKETS = [
     { x: -POCKET_POS, z: -POCKET_POS }, // 0: top-left
     { x: POCKET_POS, z: -POCKET_POS },  // 1: top-right
@@ -27,7 +27,7 @@
   ];
 
   const COIN_RADIUS = 0.34;
-  const STRIKER_RADIUS = 0.42;
+  const STRIKER_RADIUS = 0.47;
   const COIN_MASS = 1.0;
   const STRIKER_MASS = 2.6;
 
@@ -47,8 +47,8 @@
 
   const MATCH_FORMATS = [
     { id: 'single', label: 'Single Game', shortLabel: '1 Round', totalBoards: 1, durationSec: 0 },
-    { id: '4game', label: '4 Rounds Game', shortLabel: '4 Rounds', totalBoards: 4, durationSec: 0 },
-    { id: '6game', label: '6 Rounds Game', shortLabel: '6 Rounds', totalBoards: 6, durationSec: 0 },
+    { id: '3game', label: '3 Rounds Game', shortLabel: '3 Rounds', totalBoards: 3, durationSec: 0 },
+    { id: '5game', label: '5 Rounds Game', shortLabel: '5 Rounds', totalBoards: 5, durationSec: 0 },
     { id: '10min', label: '10 Min Game', shortLabel: '10 Min', totalBoards: 0, durationSec: 600 },
     { id: '15min', label: '15 Min Game', shortLabel: '15 Min', totalBoards: 0, durationSec: 900 }
   ];

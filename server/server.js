@@ -83,6 +83,7 @@ function createCarromServer(options) {
   const rooms = new Map();       // code -> room
   const otpSessions = new Map(); // otp -> { otp, code, ruleMode, arenaId, prize, hostPlays, allowSpectators, createdBy, createdAt, expiresAt, status, uses }
   const queue = [];              // array of { ws, ruleMode, arenaId, joinedAt }
+  const challenges = new Map();  // challengeId -> { id, fromWs, toWs, ruleMode, arenaId, matchFormat, shotTimes, timer }
 
   function log() {
     if (!quiet) console.log.apply(console, arguments);
@@ -218,6 +219,66 @@ function createCarromServer(options) {
   function removeFromQueue(ws) {
     const idx = queue.findIndex((q) => q.ws === ws);
     if (idx !== -1) queue.splice(idx, 1);
+  }
+
+  function getClientStatus(ws, st) {
+    if (st && st.roomCode) {
+      const room = rooms.get(st.roomCode);
+      if (room) {
+        if (room.match && room.match.phase !== 'gameover') return 'in_match';
+        if (!room.match) return 'waiting';
+      }
+    }
+    if (queue.some((q) => q.ws === ws)) return 'searching';
+    return 'online';
+  }
+
+  function buildOnlinePlayersList(query, selfWs) {
+    const q = String(query || '').trim().toLowerCase();
+    const order = { online: 0, searching: 1, waiting: 2, in_match: 3 };
+    const list = [];
+    for (const [sock, st] of clients.entries()) {
+      if (!st || sock.readyState !== 1) continue;
+      const p = st.profile || { id: st.id, name: 'Player', avatar: 0, lvl: 1, strikerSkin: 'filigree' };
+      if (q && !String(p.name || '').toLowerCase().includes(q) && !String(st.id || '').toLowerCase().includes(q)) {
+        continue;
+      }
+      const status = getClientStatus(sock, st);
+      const room = st.roomCode ? rooms.get(st.roomCode) : null;
+      const spectatable = status === 'in_match' && room && room.allowSpectators !== false;
+      list.push({
+        id: st.id,
+        name: p.name,
+        avatar: p.avatar || 0,
+        lvl: p.lvl || 1,
+        strikerSkin: p.strikerSkin || 'filigree',
+        status,
+        roomCode: spectatable ? st.roomCode : null,
+        arenaId: room ? room.arenaId : null,
+        ruleMode: room ? room.ruleMode : null,
+        isSelf: sock === selfWs
+      });
+    }
+    list.sort((a, b) => {
+      const oa = order[a.status] !== undefined ? order[a.status] : 9;
+      const ob = order[b.status] !== undefined ? order[b.status] : 9;
+      if (oa !== ob) return oa - ob;
+      return String(a.name).localeCompare(String(b.name));
+    });
+    return list;
+  }
+
+  function clearChallengesFor(ws) {
+    for (const [cid, ch] of challenges.entries()) {
+      if (ch.fromWs === ws || ch.toWs === ws) {
+        if (ch.timer) clearTimeout(ch.timer);
+        challenges.delete(cid);
+        const other = ch.fromWs === ws ? ch.toWs : ch.fromWs;
+        if (other && other.readyState === 1) {
+          sendJSON(other, { type: 'CHALLENGE_EXPIRED', challengeId: cid });
+        }
+      }
+    }
   }
 
   function leaveCurrentRoom(ws, forReconnect) {
@@ -726,6 +787,133 @@ function createCarromServer(options) {
         break;
       }
 
+      case 'PLAYERS_LIST': {
+        const query = String(msg.query || '').trim().slice(0, 40);
+        sendJSON(ws, {
+          type: 'PLAYERS_LIST',
+          query,
+          totalOnline: clients.size,
+          players: buildOnlinePlayersList(query, ws)
+        });
+        break;
+      }
+
+      case 'CHALLENGE_PLAYER': {
+        const targetId = String(msg.targetId || '').trim();
+        let targetWs = null;
+        let targetSt = null;
+        for (const [sock, cState] of clients.entries()) {
+          if (cState && cState.id === targetId && sock.readyState === 1) {
+            targetWs = sock;
+            targetSt = cState;
+            break;
+          }
+        }
+        if (!targetWs || !targetSt) {
+          sendJSON(ws, { type: 'ERROR', code: 'PLAYER_NOT_FOUND', message: 'Player is no longer online' });
+          return;
+        }
+        if (targetWs === ws) {
+          sendJSON(ws, { type: 'ERROR', code: 'SELF_CHALLENGE', message: 'Cannot challenge yourself' });
+          return;
+        }
+        if (targetSt.roomCode) {
+          sendJSON(ws, { type: 'ERROR', code: 'PLAYER_BUSY', message: `${targetSt.profile.name} is currently in a room` });
+          return;
+        }
+        const ruleMode = (msg.ruleMode === 'freestyle' || msg.ruleMode === 'disc') ? msg.ruleMode : 'classic';
+        const arenaId = Engine.getArena(msg.arenaId).id;
+        const matchFormat = Engine.getMatchFormat(msg.matchFormat).id;
+        const shotTimes = msg.shotTimes !== undefined ? Engine.normalizeShotTimes(msg.shotTimes) : [0, 0];
+        const challengeId = crypto.randomBytes(6).toString('hex');
+        const expiresMs = 45000;
+        const timer = setTimeout(() => {
+          const ch = challenges.get(challengeId);
+          if (!ch) return;
+          challenges.delete(challengeId);
+          sendJSON(ch.fromWs, { type: 'CHALLENGE_EXPIRED', challengeId });
+          sendJSON(ch.toWs, { type: 'CHALLENGE_EXPIRED', challengeId });
+        }, expiresMs);
+        timer.unref();
+        challenges.set(challengeId, {
+          id: challengeId,
+          fromWs: ws,
+          toWs: targetWs,
+          ruleMode,
+          arenaId,
+          matchFormat,
+          shotTimes,
+          timer
+        });
+        sendJSON(ws, {
+          type: 'CHALLENGE_SENT',
+          challengeId,
+          targetId,
+          targetName: targetSt.profile.name,
+          ruleMode,
+          arenaId,
+          matchFormat,
+          shotTimes
+        });
+        sendJSON(targetWs, {
+          type: 'CHALLENGE_RECEIVED',
+          challengeId,
+          from: st.profile,
+          ruleMode,
+          arenaId,
+          matchFormat,
+          shotTimes,
+          expiresMs
+        });
+        break;
+      }
+
+      case 'CHALLENGE_ACCEPT': {
+        const challengeId = String(msg.challengeId || '').trim();
+        const ch = challenges.get(challengeId);
+        if (!ch || ch.toWs !== ws) {
+          sendJSON(ws, { type: 'ERROR', code: 'CHALLENGE_EXPIRED', message: 'Challenge expired or invalid' });
+          return;
+        }
+        if (ch.timer) clearTimeout(ch.timer);
+        challenges.delete(challengeId);
+        const fromSt = clients.get(ch.fromWs);
+        if (!fromSt || ch.fromWs.readyState !== 1) {
+          sendJSON(ws, { type: 'ERROR', code: 'PLAYER_NOT_FOUND', message: 'Challenger disconnected' });
+          return;
+        }
+        removeFromQueue(ch.fromWs);
+        removeFromQueue(ws);
+        leaveCurrentRoom(ch.fromWs, false);
+        leaveCurrentRoom(ws, false);
+        const room = createRoom(ch.ruleMode, ch.arenaId, ch.fromWs, fromSt.profile, {
+          matchFormat: ch.matchFormat,
+          shotTimes: ch.shotTimes
+        });
+        room.sockets[1] = ws;
+        room.players[1] = st.profile;
+        room.tokens[1] = crypto.randomBytes(16).toString('hex');
+        st.roomCode = room.code;
+        st.seat = 1;
+        st.role = 'player';
+        startMatchInRoom(room);
+        break;
+      }
+
+      case 'CHALLENGE_DECLINE': {
+        const challengeId = String(msg.challengeId || '').trim();
+        const ch = challenges.get(challengeId);
+        if (!ch || ch.toWs !== ws) return;
+        if (ch.timer) clearTimeout(ch.timer);
+        challenges.delete(challengeId);
+        sendJSON(ch.fromWs, {
+          type: 'CHALLENGE_DECLINED',
+          challengeId,
+          byName: st.profile.name
+        });
+        break;
+      }
+
       case 'SLIDE': {
         const room = st.roomCode ? rooms.get(st.roomCode) : null;
         if (!room || !room.match || st.role !== 'player') return;
@@ -1204,8 +1392,15 @@ function createCarromServer(options) {
       return;
     }
 
+    if (reqPath === '/api/players') {
+      const q = String(reqUrl.searchParams.get('q') || '').trim().slice(0, 40);
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache' });
+      res.end(JSON.stringify({ ok: true, totalOnline: clients.size, players: buildOnlinePlayersList(q, null) }));
+      return;
+    }
+
     if (reqPath === '/download/carrom-king.apk') {
-      const apkPath = path.resolve(__dirname, '../dist/carrom-king-v1.2.apk');
+      const apkPath = path.resolve(__dirname, '../dist/carrom-king-v1.3.apk');
       fs.stat(apkPath, (err, stat) => {
         if (err || !stat.isFile()) {
           res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -1214,7 +1409,7 @@ function createCarromServer(options) {
         }
         res.writeHead(200, {
           'Content-Type': 'application/vnd.android.package-archive',
-          'Content-Disposition': 'attachment; filename="carrom-king-v1.2.apk"',
+          'Content-Disposition': 'attachment; filename="carrom-king-v1.3.apk"',
           'Content-Length': stat.size,
           'Cache-Control': 'no-cache'
         });
@@ -1253,6 +1448,7 @@ function createCarromServer(options) {
     });
 
     ws.on('close', () => {
+      clearChallengesFor(ws);
       removeFromQueue(ws);
       leaveCurrentRoom(ws, true);
       clients.delete(ws);
@@ -1263,6 +1459,10 @@ function createCarromServer(options) {
     for (const room of rooms.values()) {
       clearRoomTimers(room);
     }
+    for (const ch of challenges.values()) {
+      if (ch.timer) clearTimeout(ch.timer);
+    }
+    challenges.clear();
     rooms.clear();
     otpSessions.clear();
     queue.length = 0;

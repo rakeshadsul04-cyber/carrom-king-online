@@ -27,9 +27,10 @@
           <span class="status-dot" id="netStatusDot"></span>
           <span id="netStatusText">Offline Play</span>
         </span>
+        <button class="btn btn-players" id="btnOpenPlayers" type="button">🔍 Players</button>
         <button class="btn btn-admin" id="btnOpenAdmin" type="button">🔐 Admin</button>
         <button class="btn btn-share" id="btnOpenShare" type="button">📤 Share</button>
-        <a class="btn btn-apk" id="btnDownloadApk" href="/download/carrom-king.apk" download="carrom-king-v1.2.apk">Get APK</a>
+        <a class="btn btn-apk" id="btnDownloadApk" href="/download/carrom-king.apk" download="carrom-king-v1.3.apk">Get APK</a>
         <button class="btn" id="btnLeaderboard" type="button">Rankings</button>
         <button class="btn btn-icon" id="btnMute" type="button" title="Toggle sound" aria-label="Toggle sound">🔊</button>
         <button class="btn btn-primary" id="btnOpenLobby" type="button">New Match</button>
@@ -67,6 +68,18 @@
           </div>
         </div>
 
+        <!-- Live Incoming Challenge Alert Bar -->
+        <div class="incoming-challenge-bar hidden" id="incomingChallengeBar" role="alert">
+          <div class="incoming-challenge-info">
+            <strong>⚔️ Online Match Challenge!</strong>
+            <span id="incomingChallengeText">Player challenges you (3 Rounds · 5s/shot)</span>
+          </div>
+          <div class="wait-room-actions">
+            <button class="btn btn-whatsapp" id="btnAcceptChallenge" type="button">✅ Accept</button>
+            <button class="btn btn-danger" id="btnDeclineChallenge" type="button">✖ Decline</button>
+          </div>
+        </div>
+
         <!-- Royal Blue vs Crimson Player Cards & Gold Laurel Banner -->
         <div class="royal-hud">
           <div class="royal-card blue active" id="cardP0">
@@ -92,7 +105,7 @@
               <div class="crest-sub" id="hudArenaShort">MUMBAI ARENA</div>
             </div>
             <div class="prize-pill" id="hudPrizePill">🪙 Prize: 2,000</div>
-            <div class="series-pill hidden" id="hudSeriesPill">Round 1/4 · 0–0</div>
+            <div class="series-pill hidden" id="hudSeriesPill">Round 1/3 · 0–0</div>
             <div class="turn-timer-pill" id="turnTimerPill">YOUR TURN • 0:05</div>
             <div class="queen-status" id="hudQueenStatus">Queen on Board</div>
           </div>
@@ -111,6 +124,17 @@
               </div>
               <div class="coin-tray" id="trayP1" aria-label="Player 2 pocketed coins"></div>
               <div class="royal-role-sub"><strong id="coinsP1">0/9</strong> · <span id="roleP1">Black Coins</span></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Top Baseline Slider (Both-Side Striker Movement for 2P / Toggle) -->
+        <div class="top-slider-dock hidden" id="topSliderDock">
+          <div class="slider-strike-row">
+            <button class="btn-strike-gold btn-strike-sm" id="btnStrikeTop" type="button">STRIKE!</button>
+            <div class="gold-slider-wrap">
+              <input id="strikerSliderTop" class="striker-range striker-range-top" type="range" min="-3.15" max="3.15" step="0.02" value="0" aria-label="Slide Player 2 top striker position" />
+              <div class="slider-caption" id="topSliderCaption">← PLAYER 2 TOP SLIDE →</div>
             </div>
           </div>
         </div>
@@ -143,11 +167,11 @@
         </div>
 
         <!-- Bottom Tactile Slider + STRIKE! Button + Tool Pills -->
-        <div class="controls-dock">
+        <div class="controls-dock" id="bottomSliderDock">
           <div class="slider-strike-row">
             <div class="gold-slider-wrap">
               <input id="strikerSlider" class="striker-range" type="range" min="-3.15" max="3.15" step="0.02" value="0" aria-label="Slide striker position" />
-              <div class="slider-caption">← SLIDE TO POSITION →</div>
+              <div class="slider-caption" id="bottomSliderCaption">← SLIDE TO POSITION →</div>
             </div>
             <button class="btn-strike-gold" id="btnStrikeNow" type="button">STRIKE!</button>
           </div>
@@ -158,6 +182,7 @@
             <button class="tool-pill active" id="btnBankAim" type="button" title="Show cushion bank reflection preview">🎯 Bank</button>
             <button class="tool-pill" id="btnUndoShot" type="button" disabled title="Undo last shot (solo modes)">↩️ Undo</button>
             <button class="tool-pill" id="btnFlipBoard" type="button" title="Flip board perspective (2P table view)">🔄 Flip</button>
+            <button class="tool-pill" id="btnBothSliders" type="button" title="Show striker slider on both top and bottom sides">↕️ Both Sides</button>
             <button class="tool-pill hidden" id="btnPauseTimer" type="button" title="Pause or resume local match timer">⏸️ Pause</button>
             <button class="tool-pill share-accent" id="btnShareQuick" type="button" title="Invite &amp; share with friends">📤 Share</button>
             <div class="turn-hint" id="turnHint">Drag to Aim • Release to Strike</div>
@@ -186,7 +211,7 @@
           <div class="meta-row"><span>Play Mode</span><strong id="metaPlayMode">vs AI (Pro)</strong></div>
           <div class="meta-row"><span>Format</span><strong id="metaFormat">Single Game</strong></div>
           <div class="meta-row"><span>Shot Clock</span><strong id="metaShotClock">P1 5s · P2 5s</strong></div>
-          <div class="meta-row hidden" id="metaSeriesRow"><span>Rounds / Clock</span><strong id="metaSeries">Round 1/4 · 0–0</strong></div>
+          <div class="meta-row hidden" id="metaSeriesRow"><span>Rounds / Clock</span><strong id="metaSeries">Round 1/3 · 0–0</strong></div>
           <div class="meta-row"><span>Arena</span><strong id="metaArena">Mumbai Club</strong></div>
           <div class="meta-row"><span>Camera</span><strong id="metaCamera">3D Royal</strong></div>
           <div class="meta-row"><span>2× Pocket</span><strong id="metaX2">Corner 2</strong></div>
@@ -348,8 +373,8 @@
             <label class="field-label" for="adminFormatSelect">Match Format</label>
             <select id="adminFormatSelect" class="admin-select">
               <option value="single">Single Game (1 Round)</option>
-              <option value="4game">4 Rounds Game</option>
-              <option value="6game">6 Rounds Game</option>
+              <option value="3game">3 Rounds Game</option>
+              <option value="5game">5 Rounds Game</option>
               <option value="10min">10 Min Game</option>
               <option value="15min">15 Min Game</option>
             </select>
@@ -427,9 +452,15 @@
         <button class="btn" id="btnCloseLobby" type="button">Close</button>
       </div>
 
-      <div class="field-group">
-        <label class="field-label" for="playerNameInput">Your Name</label>
-        <input id="playerNameInput" class="text-input" style="width:100%;" maxlength="20" value="Champion" />
+      <div class="field-group player-names-grid">
+        <div>
+          <label class="field-label" for="playerNameInput">Player 1 Name (White)</label>
+          <input id="playerNameInput" class="text-input" style="width:100%;" maxlength="20" value="Champion" placeholder="Player 1" />
+        </div>
+        <div>
+          <label class="field-label" for="player2NameInput">Player 2 Name (Black / 2P)</label>
+          <input id="player2NameInput" class="text-input" style="width:100%;" maxlength="20" value="Player 2" placeholder="Player 2" />
+        </div>
       </div>
 
       <div class="field-group">
@@ -445,8 +476,8 @@
         <span class="field-label">Match Format (Rounds / Timed)</span>
         <div class="format-grid" id="matchFormatSeg">
           <button class="seg-btn active" type="button" data-format="single">Single Game</button>
-          <button class="seg-btn" type="button" data-format="4game">4 Rounds Game</button>
-          <button class="seg-btn" type="button" data-format="6game">6 Rounds Game</button>
+          <button class="seg-btn" type="button" data-format="3game">3 Rounds Game</button>
+          <button class="seg-btn" type="button" data-format="5game">5 Rounds Game</button>
           <button class="seg-btn" type="button" data-format="10min">10 Min Game</button>
           <button class="seg-btn" type="button" data-format="15min">15 Min Game</button>
         </div>
@@ -550,7 +581,10 @@
           <button class="btn btn-whatsapp" id="btnCreateRoomWA" type="button">💬 Create Room &amp; WhatsApp</button>
           <button class="btn" id="btnCreateRoom" type="button">Create Private Room</button>
         </div>
-        <button class="btn btn-primary" id="btnQueueJoin" type="button" style="width:100%;margin-bottom:8px;">⚡ Quick Match Online</button>
+        <div class="play-mode-grid" style="margin-bottom:8px;">
+          <button class="btn btn-players" id="btnLobbyPlayers" type="button">🔍 Search Players</button>
+          <button class="btn btn-primary" id="btnQueueJoin" type="button">⚡ Quick Match Online</button>
+        </div>
         <div style="display:flex;gap:6px;">
           <input id="joinCodeInput" class="text-input" placeholder="Code or paste invite (CK8A2F)" />
           <button class="btn" id="btnJoinRoom" type="button">Join / Watch</button>
@@ -561,7 +595,52 @@
         </div>
       </div>
 
-      <a class="btn btn-apk hidden" id="btnLobbyDownloadApk" href="/download/carrom-king.apk" download="carrom-king-v1.2.apk" style="width:100%;margin-top:6px;">Download Android APK v1.2 (Offline)</a>
+      <a class="btn btn-apk hidden" id="btnLobbyDownloadApk" href="/download/carrom-king.apk" download="carrom-king-v1.3.apk" style="width:100%;margin-top:6px;">Download Android APK v1.3 (Offline)</a>
+    </div>
+  </div>
+
+  <!-- Online Players Search & Challenge Modal -->
+  <div class="modal-backdrop hidden" id="playersModal" role="dialog" aria-modal="true" aria-labelledby="playersTitle">
+    <div class="modal-card" style="max-width:540px;">
+      <div class="modal-header">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <h2 id="playersTitle">🔍 Online Players</h2>
+          <span class="players-online-pill" id="playersOnlineCount">0 Online</span>
+        </div>
+        <button class="btn" id="btnClosePlayers" type="button">Close</button>
+      </div>
+
+      <div class="players-search-row">
+        <input id="playerSearchInput" class="text-input" type="search" maxlength="32" placeholder="Search player name or ID…" autocomplete="off" />
+        <button class="btn btn-players" id="btnRefreshPlayers" type="button">↻ Refresh</button>
+      </div>
+
+      <div class="players-filter-row" id="playerFilterSeg">
+        <button class="seg-btn active" type="button" data-filter="all">All</button>
+        <button class="seg-btn" type="button" data-filter="available">Available</button>
+        <button class="seg-btn" type="button" data-filter="in_match">In Match</button>
+      </div>
+
+      <div class="players-format-strip">
+        <span>Challenge rules: <strong id="playersChallengeMeta">Classic · Single Game · 5s/shot</strong></span>
+        <button class="btn btn-xs" id="btnPlayersChangeFormat" type="button">Change</button>
+      </div>
+
+      <div class="field-group" style="margin-bottom:10px;">
+        <span class="field-label">Live Connected Players</span>
+        <div class="players-list" id="playersList">
+          <div class="players-empty-box">Connecting to multiplayer server…</div>
+        </div>
+      </div>
+
+      <div class="divider-line"></div>
+
+      <div class="field-group" style="margin-bottom:8px;">
+        <span class="field-label">Parlour Practice Challengers (AI Bots)</span>
+        <div class="players-list" id="practiceBotsList"></div>
+      </div>
+
+      <button class="btn btn-whatsapp" id="btnPlayersInviteWA" type="button" style="width:100%;">💬 Invite Friend on WhatsApp (Private Room)</button>
     </div>
   </div>
 

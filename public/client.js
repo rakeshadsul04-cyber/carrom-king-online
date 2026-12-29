@@ -13,7 +13,7 @@
   const AudioFX = window.CarromAudio;
   const QR = window.CarromQR;
 
-  const APK_RELEASE_URL = 'https://github.com/rakeshadsul04-cyber/carrom-king-online/raw/v1.2.0/releases/carrom-king-v1.2.apk';
+  const APK_RELEASE_URL = 'https://github.com/rakeshadsul04-cyber/carrom-king-online/raw/v1.3.0/releases/carrom-king-v1.3.apk';
 
   const CANVAS_SIZE = 900;
   const HALF_CANVAS = CANVAS_SIZE / 2;
@@ -49,6 +49,7 @@
   const ctx = canvas.getContext('2d');
   const boardWrap = $('boardWrap');
   const strikerSlider = $('strikerSlider');
+  const strikerSliderTop = $('strikerSliderTop');
 
   let boardCache = null;
   let boardCacheKey = '';
@@ -56,6 +57,7 @@
   // User preferences
   let prefs = {
     name: 'Champion',
+    player2Name: 'Player 2',
     ruleMode: 'classic',
     arenaId: 'mumbai',
     aiDiff: 'pro',
@@ -75,6 +77,9 @@
   } catch (_) {}
   if (typeof prefs.view3D !== 'boolean') prefs.view3D = true;
   if (typeof prefs.bankAim !== 'boolean') prefs.bankAim = true;
+  if (typeof prefs.player2Name !== 'string' || !prefs.player2Name.trim()) prefs.player2Name = 'Player 2';
+  if (prefs.matchFormat === '4game') prefs.matchFormat = '3game';
+  if (prefs.matchFormat === '6game') prefs.matchFormat = '5game';
   prefs.matchFormat = Engine.getMatchFormat(prefs.matchFormat).id;
   if (typeof prefs.shotTimeP0 !== 'number') prefs.shotTimeP0 = 5;
   if (typeof prefs.shotTimeP1 !== 'number') prefs.shotTimeP1 = 5;
@@ -153,6 +158,13 @@
   let adminPasses = [];
   let selectedAdminPass = null;
 
+  // Online Players Search & Challenge state
+  let bothSideSliders = false;
+  let onlinePlayersList = [];
+  let playerFilter = 'all';
+  let pendingIncomingChallenge = null;
+  let pendingOutgoingChallengeId = null;
+
   // WebSocket state
   let ws = null;
   let wsOpen = false;
@@ -162,6 +174,7 @@
 
   // Aiming & interaction
   let draggingAim = false;
+  let draggingSlide = false;
   let aimDx = 0;
   let aimDz = -1;
   let aimPower = 0;
@@ -605,10 +618,10 @@
       g.stroke();
     }
 
-    // 4 Double Baseline Tracks + Vermilion End Circles (enlarged for 0.42 striker!)
+    // 4 Double Baseline Tracks + Vermilion End Circles (enlarged for 0.47 striker!)
     const blZ = Engine.BASELINE_Z;
     const blX = 2.95;
-    const gap = 0.29; // total trackGap = 0.58 world units
+    const gap = 0.32; // total trackGap = 0.64 world units
     const rotPt = (x, z, k) => {
       if (k === 0) return [x, z];
       if (k === 1) return [-z, x];
@@ -825,36 +838,44 @@
     const ownerIdx = (match.turn === 0 || match.turn === 1) ? match.turn : 0;
     const ownerSkinId = (players[ownerIdx] && players[ownerIdx].strikerSkin) || prefs.strikerSkin;
     const skin = Engine.getStrikerSkin(ownerSkinId);
-    const h = prefs.view3D ? 0.32 : 0.05;
+    const h = prefs.view3D ? 0.36 : 0.05;
     const g = computePieceEllipse(wx, wz, worldR, h);
 
     ctx.save();
-    // Glowing 4-directional golden aim ring with curved chevron arrows on board deck!
+    // Glowing 4-directional light-red aim ring with crisp directional arrows on board deck
     if (match.phase === 'aim' && canLocalControl()) {
       const pulse = 0.5 + 0.5 * Math.sin(performance.now() * 0.005);
       const streak = match.streaks ? (match.streaks[match.turn] || 0) : 0;
       const isHot = powerArmed || streak >= 2;
-      const ringCol = isHot ? `rgba(255, 168, 52, ${0.65 + pulse * 0.3})` : `rgba(255, 224, 128, ${0.55 + pulse * 0.3})`;
+      const ringCol = isHot
+        ? `rgba(255, 107, 99, ${0.72 + pulse * 0.25})`
+        : `rgba(255, 138, 128, ${0.68 + pulse * 0.28})`;
 
-      worldCirclePath(g_ctx(), wx, wz, worldR * 1.56 + pulse * 0.05, 42, 0.01);
+      worldCirclePath(g_ctx(), wx, wz, worldR * 1.54 + pulse * 0.05, 42, 0.01);
       ctx.strokeStyle = ringCol;
-      ctx.lineWidth = isHot ? 4 : 2.8;
+      ctx.lineWidth = isHot ? 4.2 : 3.2;
       ctx.stroke();
 
-      // 4 Directional arrows (up, down, left, right) on the board plane
+      // 4 Light-red directional arrows (forward arrow toward board center is emphasized)
+      const forwardIdx = wz >= 0 ? 3 : 1;
       for (let i = 0; i < 4; i++) {
+        const isForward = i === forwardIdx;
         const a = i * Math.PI * 0.5;
         const ca = Math.cos(a), sa = Math.sin(a);
         const px = -sa, pz = ca;
-        const tipR = worldR * 1.88 + pulse * 0.05;
-        const baseR = worldR * 1.62 + pulse * 0.05;
+        const tipR = (isForward ? worldR * 2.08 : worldR * 1.88) + pulse * 0.06;
+        const baseR = worldR * 1.60 + pulse * 0.05;
+        const halfW = isForward ? 0.145 : 0.115;
         polyPath(ctx, [
           projectWorld(wx + ca * tipR, 0.02, wz + sa * tipR),
-          projectWorld(wx + ca * baseR + px * 0.11, 0.02, wz + sa * baseR + pz * 0.11),
-          projectWorld(wx + ca * baseR - px * 0.11, 0.02, wz + sa * baseR - pz * 0.11)
+          projectWorld(wx + ca * baseR + px * halfW, 0.02, wz + sa * baseR + pz * halfW),
+          projectWorld(wx + ca * baseR - px * halfW, 0.02, wz + sa * baseR - pz * halfW)
         ]);
-        ctx.fillStyle = isHot ? '#ffae34' : '#ffe596';
+        ctx.fillStyle = isHot ? '#ff6b63' : '#ff8a80';
         ctx.fill();
+        ctx.strokeStyle = 'rgba(130, 22, 18, 0.88)';
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
       }
     }
 
@@ -959,14 +980,15 @@
   function drawAimOverlay3D(sx, sz, dx, dz, power, isRemote) {
     if (!match.striker || power < 0.03) return;
     const preview = Engine.computeAimPreview(match, sx, sz, dx, dz, prefs.bankAim);
-    const ringColor = powerArmed ? '#ffae34' : (power > 0.78 ? '#ff5c47' : (power > 0.45 ? '#ffd45e' : '#52d487'));
+    const arrowColor = powerArmed ? '#ff6b63' : '#ff8a80';
+    const ringColor = powerArmed ? '#ff6b63' : (power > 0.78 ? '#ff5c54' : '#ff8a80');
     const sTop = projectWorld(sx, 0.04, sz);
 
     ctx.save();
-    // Slingshot pull-back cord behind striker
+    // Slingshot pull-back cord behind striker (light-red accent)
     const pullLen = 0.45 + power * 1.55;
     const back = projectWorld(sx - dx * pullLen, 0.04, sz - dz * pullLen);
-    ctx.strokeStyle = isRemote ? 'rgba(255, 224, 140, 0.45)' : ringColor;
+    ctx.strokeStyle = isRemote ? 'rgba(255, 138, 128, 0.48)' : ringColor;
     ctx.lineWidth = 4.5;
     ctx.lineCap = 'round';
     ctx.beginPath();
@@ -978,28 +1000,52 @@
     ctx.beginPath();
     ctx.arc(back.x, back.y, 10, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = '#fff8df';
+    ctx.strokeStyle = '#ffe5e2';
     ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // Prominent light-red forward directional aim arrow extending from striker
+    const arrowLen = 1.05 + power * 1.35;
+    const fTip = projectWorld(sx + dx * arrowLen, 0.05, sz + dz * arrowLen);
+    const fStart = projectWorld(sx + dx * (match.striker.r * 0.92), 0.05, sz + dz * (match.striker.r * 0.92));
+    ctx.strokeStyle = isRemote ? 'rgba(255, 138, 128, 0.55)' : arrowColor;
+    ctx.lineWidth = isRemote ? 3.5 : 5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(fStart.x, fStart.y);
+    ctx.lineTo(fTip.x, fTip.y);
+    ctx.stroke();
+
+    const fAng = Math.atan2(fTip.y - fStart.y, fTip.x - fStart.x);
+    ctx.fillStyle = isRemote ? 'rgba(255, 138, 128, 0.6)' : arrowColor;
+    ctx.strokeStyle = 'rgba(130, 22, 18, 0.85)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(fTip.x, fTip.y);
+    ctx.lineTo(fTip.x - Math.cos(fAng - 0.48) * 16, fTip.y - Math.sin(fAng - 0.48) * 16);
+    ctx.lineTo(fTip.x - Math.cos(fAng + 0.48) * 16, fTip.y - Math.sin(fAng + 0.48) * 16);
+    ctx.closePath();
+    ctx.fill();
     ctx.stroke();
 
     if (preview) {
       const hPos = projectWorld(preview.hitX, 0.04, preview.hitZ);
       ctx.setLineDash([8, 8]);
       ctx.lineWidth = isRemote ? 2.2 : 3.2;
-      ctx.strokeStyle = isRemote ? 'rgba(255, 232, 180, 0.55)' : 'rgba(255, 244, 198, 0.92)';
+      ctx.strokeStyle = isRemote ? 'rgba(255, 152, 142, 0.55)' : 'rgba(255, 138, 128, 0.94)';
       ctx.beginPath();
       ctx.moveTo(sTop.x, sTop.y);
       ctx.lineTo(hPos.x, hPos.y);
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // Target crosshair ring (like photo 1!)
+      // Target crosshair ring (light red)
       worldCirclePath(ctx, preview.hitX, preview.hitZ, match.striker.r, 28, 0.03);
       ctx.strokeStyle = ringColor;
-      ctx.lineWidth = 2.6;
+      ctx.lineWidth = 2.8;
       ctx.stroke();
 
-      // Coin deflection guide arrows
+      // Coin deflection guide arrow (light red)
       if (preview.hitKind === 'piece' && preview.targetX !== null) {
         const tPos = projectWorld(preview.targetX, 0.05, preview.targetZ);
         const defEnd = projectWorld(
@@ -1007,28 +1053,28 @@
           0.05,
           preview.targetZ + preview.deflectDz * (1.2 + power * 1.4)
         );
-        ctx.strokeStyle = '#ffe594';
-        ctx.lineWidth = 3;
+        ctx.strokeStyle = '#ff948a';
+        ctx.lineWidth = 3.2;
         ctx.beginPath();
         ctx.moveTo(tPos.x, tPos.y);
         ctx.lineTo(defEnd.x, defEnd.y);
         ctx.stroke();
 
         const ang = Math.atan2(defEnd.y - tPos.y, defEnd.x - tPos.x);
-        ctx.fillStyle = '#ffe594';
+        ctx.fillStyle = '#ff8a80';
         ctx.beginPath();
         ctx.moveTo(defEnd.x, defEnd.y);
-        ctx.lineTo(defEnd.x - Math.cos(ang - 0.45) * 12, defEnd.y - Math.sin(ang - 0.45) * 12);
-        ctx.lineTo(defEnd.x - Math.cos(ang + 0.45) * 12, defEnd.y - Math.sin(ang + 0.45) * 12);
+        ctx.lineTo(defEnd.x - Math.cos(ang - 0.45) * 13, defEnd.y - Math.sin(ang - 0.45) * 13);
+        ctx.lineTo(defEnd.x - Math.cos(ang + 0.45) * 13, defEnd.y - Math.sin(ang + 0.45) * 13);
         ctx.closePath();
         ctx.fill();
       }
 
-      // 2nd-segment Bank Reflection preview off wooden rail!
+      // 2nd-segment Bank Reflection preview off wooden rail (soft coral light red)
       if (prefs.bankAim && preview.hitKind === 'wall' && preview.bankHitX !== undefined) {
         const bhPos = projectWorld(preview.bankHitX, 0.04, preview.bankHitZ);
         ctx.setLineDash([6, 7]);
-        ctx.strokeStyle = 'rgba(255, 206, 84, 0.88)';
+        ctx.strokeStyle = 'rgba(255, 158, 148, 0.90)';
         ctx.lineWidth = 2.6;
         ctx.beginPath();
         ctx.moveTo(hPos.x, hPos.y);
@@ -1037,7 +1083,7 @@
         ctx.setLineDash([]);
 
         worldCirclePath(ctx, preview.bankHitX, preview.bankHitZ, match.striker.r * 0.82, 20, 0.03);
-        ctx.strokeStyle = 'rgba(255, 206, 84, 0.72)';
+        ctx.strokeStyle = 'rgba(255, 158, 148, 0.78)';
         ctx.lineWidth = 2;
         ctx.stroke();
       }
@@ -1343,14 +1389,62 @@
     requestAnimationFrame(loop);
   }
 
-  // ---------- Pointer Aiming & STRIKE! ----------
+  // ---------- Pointer Aiming, Both-Side Baseline Drag & STRIKE! ----------
+  function applyStrikerSlideFromUI(rawSliderVal, playTick) {
+    if (!canLocalControl()) return;
+    match.setStrikerX(match.turn, flipView ? -rawSliderVal : rawSliderVal);
+    if (match.striker) {
+      const uiVal = String(flipView ? -match.striker.x : match.striker.x);
+      if (strikerSlider) strikerSlider.value = uiVal;
+      if (strikerSliderTop) strikerSliderTop.value = uiVal;
+    }
+    if (playTick) AudioFX.playSlideTick();
+    if (mode === 'online' && wsOpen && match.striker) {
+      const now = performance.now();
+      if (now - lastSlideSend > 40) {
+        lastSlideSend = now;
+        wsSend({ type: 'SLIDE', x: match.striker.x });
+      }
+    }
+  }
+
   function onPointerDown(ev) {
     AudioFX.unlock();
     if (!canLocalControl() || !match.striker || match.striker.state !== 'active') return;
     const cp = pointerToCanvas(ev);
     const sPos = projectWorld(match.striker.x, 0.14, match.striker.z);
-    if (Math.hypot(cp.x - sPos.x, cp.y - sPos.y) <= 125) {
+    const dStriker = Math.hypot(cp.x - sPos.x, cp.y - sPos.y);
+    const wp = cToW(cp.x, cp.y);
+
+    if (dStriker <= 68) {
       draggingAim = true;
+      draggingSlide = false;
+      pointerId = ev.pointerId;
+      aimPower = 0;
+      lockedAim = null;
+      canvas.setPointerCapture(ev.pointerId);
+      updateAimFromPointer(cp);
+      ev.preventDefault();
+    } else if (Math.abs(wp.z - match.striker.z) <= 0.62 && Math.abs(wp.x) <= Engine.BASELINE_X_LIMIT + 0.45) {
+      draggingSlide = true;
+      draggingAim = false;
+      pointerId = ev.pointerId;
+      lockedAim = null;
+      canvas.setPointerCapture(ev.pointerId);
+      match.setStrikerX(match.turn, wp.x);
+      if (match.striker) {
+        const uiVal = String(flipView ? -match.striker.x : match.striker.x);
+        if (strikerSlider) strikerSlider.value = uiVal;
+        if (strikerSliderTop) strikerSliderTop.value = uiVal;
+      }
+      AudioFX.playSlideTick();
+      if (mode === 'online' && wsOpen && match.striker) {
+        wsSend({ type: 'SLIDE', x: match.striker.x });
+      }
+      ev.preventDefault();
+    } else if (dStriker <= 132) {
+      draggingAim = true;
+      draggingSlide = false;
       pointerId = ev.pointerId;
       aimPower = 0;
       lockedAim = null;
@@ -1381,13 +1475,36 @@
   }
 
   function onPointerMove(ev) {
-    if (!draggingAim || ev.pointerId !== pointerId) return;
+    if (ev.pointerId !== pointerId) return;
+    if (draggingSlide && canLocalControl() && match.striker) {
+      const wp = cToW(pointerToCanvas(ev).x, pointerToCanvas(ev).y);
+      match.setStrikerX(match.turn, wp.x);
+      const uiVal = String(flipView ? -match.striker.x : match.striker.x);
+      if (strikerSlider) strikerSlider.value = uiVal;
+      if (strikerSliderTop) strikerSliderTop.value = uiVal;
+      if (mode === 'online' && wsOpen) {
+        const now = performance.now();
+        if (now - lastSlideSend > 40) {
+          lastSlideSend = now;
+          wsSend({ type: 'SLIDE', x: match.striker.x });
+        }
+      }
+      ev.preventDefault();
+      return;
+    }
+    if (!draggingAim) return;
     updateAimFromPointer(pointerToCanvas(ev));
     ev.preventDefault();
   }
 
   function onPointerUp(ev) {
-    if (!draggingAim || ev.pointerId !== pointerId) return;
+    if (ev.pointerId !== pointerId) return;
+    if (draggingSlide) {
+      draggingSlide = false;
+      try { canvas.releasePointerCapture(ev.pointerId); } catch (_) {}
+      return;
+    }
+    if (!draggingAim) return;
     draggingAim = false;
     try { canvas.releasePointerCapture(ev.pointerId); } catch (_) {}
 
@@ -1440,18 +1557,14 @@
 
   strikerSlider.addEventListener('input', () => {
     AudioFX.unlock();
-    if (!canLocalControl()) return;
-    const raw = parseFloat(strikerSlider.value);
-    match.setStrikerX(match.turn, flipView ? -raw : raw);
-    AudioFX.playSlideTick();
-    if (mode === 'online' && wsOpen) {
-      const now = performance.now();
-      if (now - lastSlideSend > 40) {
-        lastSlideSend = now;
-        wsSend({ type: 'SLIDE', x: match.striker.x });
-      }
-    }
+    applyStrikerSlideFromUI(parseFloat(strikerSlider.value), true);
   });
+  if (strikerSliderTop) {
+    strikerSliderTop.addEventListener('input', () => {
+      AudioFX.unlock();
+      applyStrikerSlideFromUI(parseFloat(strikerSliderTop.value), true);
+    });
+  }
 
   canvas.addEventListener('pointerdown', onPointerDown);
   canvas.addEventListener('pointermove', onPointerMove);
@@ -1833,9 +1946,28 @@
     }
 
     const canShoot = canLocalControl();
+    const uiStrikerX = match.striker ? String(flipView ? -match.striker.x : match.striker.x) : '0';
     strikerSlider.disabled = !canShoot;
     if ($('btnStrikeNow')) $('btnStrikeNow').disabled = !canShoot;
-    if (match.striker) strikerSlider.value = String(flipView ? -match.striker.x : match.striker.x);
+    if (match.striker) strikerSlider.value = uiStrikerX;
+
+    const showBoth = !!bothSideSliders && mode !== 'spectator';
+    const stageCol = document.querySelector('.stage-col');
+    if (stageCol) stageCol.classList.toggle('dual-sliders', showBoth);
+    if ($('topSliderDock')) $('topSliderDock').classList.toggle('hidden', !showBoth);
+    if (strikerSliderTop) {
+      strikerSliderTop.disabled = !canShoot;
+      if (match.striker) strikerSliderTop.value = uiStrikerX;
+    }
+    if ($('btnStrikeTop')) $('btnStrikeTop').disabled = !canShoot;
+    const isTopActive = showBoth && canShoot && ((match.turn === 1 && !flipView) || (match.turn === 0 && flipView));
+    const isBotActive = canShoot && (!showBoth || !isTopActive);
+    if ($('topSliderDock')) $('topSliderDock').classList.toggle('slider-dock-active', isTopActive);
+    if ($('bottomSliderDock')) $('bottomSliderDock').classList.toggle('slider-dock-active', isBotActive);
+    const topPlayerName = (players[flipView ? 0 : 1] && players[flipView ? 0 : 1].name) || 'Player 2';
+    const botPlayerName = (players[flipView ? 1 : 0] && players[flipView ? 1 : 0].name) || 'Player 1';
+    if ($('topSliderCaption')) $('topSliderCaption').textContent = `← ${topPlayerName.toUpperCase()} (TOP SLIDE) →`;
+    if ($('bottomSliderCaption')) $('bottomSliderCaption').textContent = showBoth ? `← ${botPlayerName.toUpperCase()} (BOTTOM SLIDE) →` : '← SLIDE TO POSITION →';
 
     // Tool pills state
     if ($('btnToggle3D')) {
@@ -1844,6 +1976,7 @@
     }
     if ($('btnBankAim')) $('btnBankAim').classList.toggle('active', prefs.bankAim);
     if ($('btnFlipBoard')) $('btnFlipBoard').classList.toggle('active', flipView && mode === 'local');
+    if ($('btnBothSliders')) $('btnBothSliders').classList.toggle('active', showBoth);
     if ($('btnPauseTimer')) {
       const showPause = (mode === 'ai' || mode === 'local') && localClockArmed && match.phase !== 'gameover' && (durationSec > 0 || shotTimes[0] > 0 || shotTimes[1] > 0);
       $('btnPauseTimer').classList.toggle('hidden', !showPause);
@@ -1965,9 +2098,9 @@
         ? `${location.origin}${location.pathname}${qParam}`
         : `Code: ${roomCode}`;
       const fmtLabel = Engine.getMatchFormat(matchFormat).label;
-      return `👑 Join my Carrom King 3D Private Room!\n${otpLine}Room Code: ${roomCode}\nFormat: ${fmtLabel} · Shot Timer: ${formatShotSummary(shotTimes)}\nDirect Link: ${joinLink}\nDownload Android APK (v1.2): ${APK_RELEASE_URL}`;
+      return `👑 Join my Carrom King 3D Private Room!\n${otpLine}Room Code: ${roomCode}\nFormat: ${fmtLabel} · Shot Timer: ${formatShotSummary(shotTimes)}\nDirect Link: ${joinLink}\nDownload Android APK (v1.3): ${APK_RELEASE_URL}`;
     }
-    return `👑 Play Carrom King 3D with me!\n${pName} · ${progress.cupsWon} 🏆 Cups · ${totalStars}/${maxStars} ★ Stars\nDownload Free Offline Android APK (v1.2):\n${APK_RELEASE_URL}`;
+    return `👑 Play Carrom King 3D with me!\n${pName} · ${progress.cupsWon} 🏆 Cups · ${totalStars}/${maxStars} ★ Stars\nDownload Free Offline Android APK (v1.3):\n${APK_RELEASE_URL}`;
   }
 
   function shareRoomOnWhatsApp() {
@@ -1994,7 +2127,7 @@
     $('shareMessageBox').value = getShareText(activeShareTab);
     $('shareQrCaption').textContent = (activeShareTab === 'room' && roomCode)
       ? (activeOtp ? `Scan OTP ${formatOtp(activeOtp)}` : `Scan to Join ${roomCode}`)
-      : 'Scan to Download APK v1.2';
+      : 'Scan to Download APK v1.3';
     if (QR) {
       QR.draw($('shareQrCanvas'), getShareQrUrl(activeShareTab), { size: 220, fg: '#2b160b', bg: '#fbf4e6', quiet: 3 });
     }
@@ -2043,7 +2176,7 @@
     g.textAlign = 'left'; g.fillStyle = '#e6c57a'; g.font = 'bold 19px sans-serif';
     g.fillText(`🏆 Cups: ${progress.cupsWon}    ★ Stars: ${getTotalChallengeStars()}/${Engine.TRICK_SHOTS.length * 3}    Wins: ${progress.matchesWon}`, 62, 386);
     g.fillStyle = '#c4b196'; g.font = '15px sans-serif';
-    g.fillText('Scan QR to play Carrom King 3D v1.2 on Android!', 62, 420);
+    g.fillText('Scan QR to play Carrom King 3D v1.3 on Android!', 62, 420);
 
     // Embedded scannable QR code
     if (QR) {
@@ -2052,7 +2185,7 @@
       g.fillStyle = '#fbf4e6'; g.fillRect(542, 130, 200, 200);
       g.drawImage(qrC, 542, 130);
       g.fillStyle = '#ffe18f'; g.font = 'bold 15px sans-serif'; g.textAlign = 'center';
-      g.fillText(activeShareTab === 'room' && roomCode ? (activeOtp ? `OTP: ${formatOtp(activeOtp)}` : `JOIN: ${roomCode}`) : 'GET APK v1.2', 642, 355);
+      g.fillText(activeShareTab === 'room' && roomCode ? (activeOtp ? `OTP: ${formatOtp(activeOtp)}` : `JOIN: ${roomCode}`) : 'GET APK v1.3', 642, 355);
     }
 
     const dataUrl = c.toDataURL('image/png');
@@ -2111,7 +2244,7 @@
     const linkLine = (!IS_ANDROID_APP && location.protocol.startsWith('http'))
       ? `${location.origin}${location.pathname}?otp=${pass.otp}\n`
       : '';
-    return `🔐 Carrom King 3D — Online Multiplayer OTP\nGame OTP: ${formatOtp(pass.otp)} (Room: ${pass.code})\n${arenaName} · ${ruleLabel} · ${fmtLabel} · Timer: ${timerLabel}\nPrize: ${Number(pass.prize || 2000).toLocaleString()} · Valid ~${minsLeft} min\n${linkLine}APK v1.2: ${APK_RELEASE_URL}`;
+    return `🔐 Carrom King 3D — Online Multiplayer OTP\nGame OTP: ${formatOtp(pass.otp)} (Room: ${pass.code})\n${arenaName} · ${ruleLabel} · ${fmtLabel} · Timer: ${timerLabel}\nPrize: ${Number(pass.prize || 2000).toLocaleString()} · Valid ~${minsLeft} min\n${linkLine}APK v1.3: ${APK_RELEASE_URL}`;
   }
 
   function updateAdminServerRow() {
@@ -2260,18 +2393,23 @@
     localClockArmed = true;
 
     tournamentActive = false; tournamentRound = 0; activeChallengeId = null;
+    bothSideSliders = (newMode === 'local');
     mode = newMode; flipView = false; mySeat = 0; roomCode = null; activeOtp = null; activePrize = 2000; reconnectToken = null; watchCount = 0;
     const cleanName = ($('playerNameInput').value || prefs.name || 'Champion').trim().slice(0, 20) || 'Champion';
-    prefs.name = cleanName; savePrefs();
+    const cleanName2 = (($('player2NameInput') && $('player2NameInput').value) || prefs.player2Name || 'Player 2').trim().slice(0, 20) || 'Player 2';
+    prefs.name = cleanName;
+    prefs.player2Name = cleanName2;
+    savePrefs();
     players = newMode === 'ai'
       ? [{ name: cleanName, strikerSkin: prefs.strikerSkin, avatar: 0 }, { name: `AI ${prefs.aiDiff.charAt(0).toUpperCase() + prefs.aiDiff.slice(1)}`, strikerSkin: 'obsidian', avatar: 1 }]
-      : [{ name: `${cleanName} (W)`, strikerSkin: prefs.strikerSkin, avatar: 0 }, { name: 'Player 2 (B)', strikerSkin: 'emerald', avatar: 1 }];
+      : [{ name: cleanName, strikerSkin: prefs.strikerSkin, avatar: 0 }, { name: cleanName2, strikerSkin: 'emerald', avatar: 1 }];
     match = new Engine.CarromMatch({ ruleMode: prefs.ruleMode, arenaId: prefs.arenaId, x2Pocket: Math.floor(Math.random() * 4), startTurn: 0 });
     $('lobbyModal').classList.add('hidden'); $('victoryModal').classList.add('hidden');
+    if ($('playersModal')) $('playersModal').classList.add('hidden');
     updateHUD();
     showSpeech('Good luck! 🤝');
-    showToast(`${fmt.label} · ${formatShotSummary(shotTimes)} — Break!`);
-    addChatLine('', `Started ${prefs.ruleMode.toUpperCase()} (${fmt.label}, ${formatShotSummary(shotTimes)}).`, true);
+    showToast(newMode === 'local' ? `${cleanName} vs ${cleanName2} · Both-Side Sliders ON` : `${fmt.label} · ${formatShotSummary(shotTimes)} — Break!`);
+    addChatLine('', `Started ${prefs.ruleMode.toUpperCase()} (${fmt.label}, ${formatShotSummary(shotTimes)})${newMode === 'local' ? ` — ${cleanName} vs ${cleanName2}` : ''}.`, true);
   }
 
   function startTournament(roundNum) {
@@ -2285,7 +2423,7 @@
 
     const rIdx = Math.max(1, Math.min(Engine.TOURNAMENT_ROUNDS.length, roundNum || 1)) - 1;
     const rInfo = Engine.TOURNAMENT_ROUNDS[rIdx];
-    tournamentActive = true; tournamentRound = rInfo.round; activeChallengeId = null;
+    tournamentActive = true; tournamentRound = rInfo.round; activeChallengeId = null; bothSideSliders = false;
     mode = 'ai'; flipView = false; mySeat = 0; roomCode = null; activeOtp = null; activePrize = 2000; watchCount = 0;
     prefs.aiDiff = rInfo.diff; prefs.arenaId = rInfo.arenaId;
     const cleanName = ($('playerNameInput').value || prefs.name || 'Champion').trim().slice(0, 20) || 'Champion';
@@ -2305,7 +2443,7 @@
     seriesWins = [0, 0]; seriesPoints = [0, 0]; matchTimeLeft = 0;
     shotTimes = [0, 0]; turnTimerSec = 0; localClockArmed = false;
 
-    tournamentActive = false; tournamentRound = 0; activeChallengeId = challengeId;
+    tournamentActive = false; tournamentRound = 0; activeChallengeId = challengeId; bothSideSliders = false;
     mode = 'challenge'; flipView = false; mySeat = 0; roomCode = null; activeOtp = null; activePrize = 2000; watchCount = 0;
     const cleanName = ($('playerNameInput').value || prefs.name || 'Champion').trim().slice(0, 20) || 'Champion';
     prefs.name = cleanName; savePrefs();
@@ -2469,10 +2607,13 @@
       case 'MATCH_START':
       case 'MATCH_RESTORED':
         resetMatchState(); searchingQueue = false; tournamentActive = false; activeChallengeId = null;
-        waitingForFriend = false;
+        waitingForFriend = false; pendingIncomingChallenge = null; pendingOutgoingChallengeId = null;
+        bothSideSliders = false;
+        renderIncomingChallengeBar();
         $('queueBanner').classList.add('hidden'); $('lobbyModal').classList.add('hidden');
         $('victoryModal').classList.add('hidden'); $('shareModal').classList.add('hidden');
         $('adminModal').classList.add('hidden');
+        if ($('playersModal')) $('playersModal').classList.add('hidden');
         roomCode = msg.code;
         activeOtp = msg.otp || null;
         activePrize = msg.prize || 2000;
@@ -2488,6 +2629,34 @@
         boardCacheKey = ''; updateHUD();
         showSpeech('Good luck! 🤝');
         showToast(msg.type === 'MATCH_RESTORED' ? 'Reconnected!' : (activeOtp ? `OTP ${formatOtp(activeOtp)} live!` : `${Engine.getMatchFormat(matchFormat).label} started!`));
+        break;
+      case 'PLAYERS_LIST':
+        onlinePlayersList = Array.isArray(msg.players) ? msg.players : [];
+        if ($('playersOnlineCount')) $('playersOnlineCount').textContent = `${msg.totalOnline || onlinePlayersList.length} Online`;
+        renderPlayersList();
+        break;
+      case 'CHALLENGE_SENT':
+        pendingOutgoingChallengeId = msg.challengeId || null;
+        showToast(`⚔️ Challenge sent to ${msg.targetName || 'player'}!`);
+        break;
+      case 'CHALLENGE_RECEIVED':
+        pendingIncomingChallenge = msg;
+        renderIncomingChallengeBar();
+        AudioFX.playSlideTick();
+        showToast(`⚔️ ${(msg.from && msg.from.name) || 'Player'} challenged you!`);
+        break;
+      case 'CHALLENGE_DECLINED':
+        pendingOutgoingChallengeId = null;
+        showToast(`${msg.byName || 'Player'} declined your challenge`);
+        break;
+      case 'CHALLENGE_EXPIRED':
+        if (pendingIncomingChallenge && pendingIncomingChallenge.challengeId === msg.challengeId) {
+          pendingIncomingChallenge = null;
+          renderIncomingChallengeBar();
+        }
+        if (pendingOutgoingChallengeId === msg.challengeId) {
+          pendingOutgoingChallengeId = null;
+        }
         break;
       case 'CLOCK_SYNC':
         applyRoomMeta(msg);
@@ -2636,12 +2805,178 @@
     catch (_) { render(OFFLINE_LEADERBOARD); }
   }
 
+  const PRACTICE_BOTS = [
+    { name: 'Vikram_Mumbai', arenaId: 'mumbai', diff: 'pro', lvl: 42 },
+    { name: 'Priya_Striker', arenaId: 'jaipur', diff: 'casual', lvl: 39 },
+    { name: 'Arjun_Queen', arenaId: 'delhi', diff: 'king', lvl: 36 },
+    { name: 'Neha_Precision', arenaId: 'london', diff: 'pro', lvl: 33 },
+    { name: 'Kabir_Gold', arenaId: 'dubai', diff: 'king', lvl: 30 }
+  ];
+
+  function renderIncomingChallengeBar() {
+    const bar = $('incomingChallengeBar');
+    if (!bar) return;
+    if (!pendingIncomingChallenge) {
+      bar.classList.add('hidden');
+      return;
+    }
+    const ch = pendingIncomingChallenge;
+    const fromName = (ch.from && ch.from.name) || 'Player';
+    const fmtLabel = Engine.getMatchFormat(ch.matchFormat).shortLabel;
+    const ruleLabel = ch.ruleMode === 'freestyle' ? 'Freestyle' : (ch.ruleMode === 'disc' ? 'Disc Pool' : 'Classic');
+    const arenaShort = Engine.getArena(ch.arenaId).name.split(' ')[0];
+    if ($('incomingChallengeText')) {
+      $('incomingChallengeText').textContent = `${fromName} challenges you · ${ruleLabel} · ${fmtLabel} · ${formatShotSummary(ch.shotTimes)} (${arenaShort})`;
+    }
+    bar.classList.remove('hidden');
+  }
+
+  function renderPracticeBots(q) {
+    const wrap = $('practiceBotsList');
+    if (!wrap) return;
+    wrap.innerHTML = '';
+    const filtered = PRACTICE_BOTS.filter((b) => !q || b.name.toLowerCase().includes(q) || b.arenaId.toLowerCase().includes(q) || b.diff.toLowerCase().includes(q));
+    if (!filtered.length) {
+      wrap.innerHTML = '<div class="players-empty-box">No practice challengers match your search.</div>';
+      return;
+    }
+    filtered.forEach((b) => {
+      const card = document.createElement('div');
+      card.className = 'player-row-card';
+      const arenaName = Engine.getArena(b.arenaId).name;
+      card.innerHTML = `
+        <div class="player-row-left">
+          <div class="player-row-avatar">${escapeHtml(b.name.slice(0, 1).toUpperCase())}</div>
+          <div class="player-row-meta">
+            <div class="player-row-name">${escapeHtml(b.name)} <span class="player-bot-tag">AI Bot</span></div>
+            <div class="player-row-sub">Lv.${b.lvl} · ${escapeHtml(arenaName)} · ${escapeHtml(b.diff.toUpperCase())}</div>
+          </div>
+        </div>
+      `;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn btn-primary btn-xs';
+      btn.textContent = '🎮 Play';
+      btn.addEventListener('click', () => {
+        prefs.aiDiff = b.diff;
+        prefs.arenaId = b.arenaId;
+        savePrefs();
+        buildPickers();
+        bindSegmented('aiDiffSeg', 'diff', 'aiDiff');
+        startLocalMatch('ai');
+      });
+      card.appendChild(btn);
+      wrap.appendChild(card);
+    });
+  }
+
+  function renderPlayersList() {
+    const wrap = $('playersList');
+    if (!wrap) return;
+    const q = (($('playerSearchInput') && $('playerSearchInput').value) || '').trim().toLowerCase();
+    renderPracticeBots(q);
+
+    if (!wsOpen) {
+      if ($('playersOnlineCount')) $('playersOnlineCount').textContent = 'Offline';
+      wrap.innerHTML = '<div class="players-empty-box">Offline mode — connect to the multiplayer server to search &amp; challenge live players, or play a Practice Challenger below!</div>';
+      return;
+    }
+
+    const filtered = onlinePlayersList.filter((p) => {
+      if (q && !String(p.name || '').toLowerCase().includes(q) && !String(p.id || '').toLowerCase().includes(q)) return false;
+      if (playerFilter === 'available') return p.status === 'online' || p.status === 'searching';
+      if (playerFilter === 'in_match') return p.status === 'in_match';
+      return true;
+    });
+
+    if (!filtered.length) {
+      wrap.innerHTML = `<div class="players-empty-box">${q ? `No online players found matching "${escapeHtml(q)}".` : 'No other live players match this filter right now.'}</div>`;
+      return;
+    }
+
+    wrap.innerHTML = '';
+    const statusLabel = { online: 'Online', searching: 'Searching', waiting: 'Waiting', in_match: 'In Match' };
+    filtered.forEach((p) => {
+      const card = document.createElement('div');
+      card.className = 'player-row-card';
+      const stText = statusLabel[p.status] || 'Online';
+      card.innerHTML = `
+        <div class="player-row-left">
+          <div class="player-row-avatar">${escapeHtml((p.name || 'P').slice(0, 1).toUpperCase())}</div>
+          <div class="player-row-meta">
+            <div class="player-row-name">${escapeHtml(p.name)}${p.isSelf ? ' <span class="player-bot-tag">You</span>' : ''}</div>
+            <div class="player-row-sub">
+              <span class="player-status-dot ${escapeHtml(p.status)}"></span>
+              <span>${escapeHtml(stText)} · Lv.${p.lvl || 1}</span>
+            </div>
+          </div>
+        </div>
+      `;
+      if (!p.isSelf) {
+        if (p.status === 'online' || p.status === 'searching') {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'btn btn-players btn-xs';
+          btn.textContent = '⚔️ Challenge';
+          btn.addEventListener('click', () => {
+            prefs.name = ($('playerNameInput').value || prefs.name || 'Champion').trim().slice(0, 20) || 'Champion';
+            savePrefs();
+            wsSend({ type: 'HELLO', name: prefs.name, avatar: 0, lvl: 12, strikerSkin: prefs.strikerSkin });
+            wsSend({
+              type: 'CHALLENGE_PLAYER',
+              targetId: p.id,
+              ruleMode: prefs.ruleMode,
+              arenaId: prefs.arenaId,
+              matchFormat: prefs.matchFormat,
+              shotTimes: [prefs.shotTimeP0, prefs.shotTimeP1]
+            });
+          });
+          card.appendChild(btn);
+        } else if (p.status === 'in_match' && p.roomCode) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'btn btn-cup btn-xs';
+          btn.textContent = '👁️ Watch';
+          btn.addEventListener('click', () => {
+            wsSend({ type: 'ROOM_JOIN', code: p.roomCode });
+          });
+          card.appendChild(btn);
+        }
+      }
+      wrap.appendChild(card);
+    });
+  }
+
+  function requestPlayersList() {
+    const q = (($('playerSearchInput') && $('playerSearchInput').value) || '').trim();
+    if ($('playersChallengeMeta')) {
+      const ruleLabel = prefs.ruleMode === 'freestyle' ? 'Freestyle' : (prefs.ruleMode === 'disc' ? 'Disc Pool' : 'Classic');
+      const fmtLabel = Engine.getMatchFormat(prefs.matchFormat).shortLabel;
+      $('playersChallengeMeta').textContent = `${ruleLabel} · ${fmtLabel} · ${formatShotSummary([prefs.shotTimeP0, prefs.shotTimeP1])}`;
+    }
+    if (wsOpen) {
+      wsSend({ type: 'PLAYERS_LIST', query: q });
+    }
+    renderPlayersList();
+  }
+
+  function openPlayersModal() {
+    $('lobbyModal').classList.add('hidden');
+    if ($('playersModal')) $('playersModal').classList.remove('hidden');
+    if (wsOpen) {
+      prefs.name = ($('playerNameInput').value || prefs.name || 'Champion').trim().slice(0, 20) || 'Champion';
+      savePrefs();
+      wsSend({ type: 'HELLO', name: prefs.name, avatar: 0, lvl: 12, strikerSkin: prefs.strikerSkin });
+    }
+    requestPlayersList();
+  }
+
   function escapeHtml(s) {
     return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   }
 
   window.CarromHandleBack = function () {
-    const modals = ['adminModal', 'shareModal', 'victoryModal', 'leaderboardModal', 'lobbyModal'];
+    const modals = ['playersModal', 'adminModal', 'shareModal', 'victoryModal', 'leaderboardModal', 'lobbyModal'];
     for (let i = 0; i < modals.length; i++) {
       const m = $(modals[i]);
       if (m && !m.classList.contains('hidden')) { m.classList.add('hidden'); return true; }
@@ -2651,6 +2986,7 @@
 
   function bindUI() {
     $('playerNameInput').value = prefs.name;
+    if ($('player2NameInput')) $('player2NameInput').value = prefs.player2Name || 'Player 2';
     bindSegmented('ruleModeSeg', 'rule', 'ruleMode');
     bindSegmented('aiDiffSeg', 'diff', 'aiDiff');
     buildPickers();
@@ -2760,6 +3096,13 @@
         showToast(flipView ? '🔄 Board flipped' : '🔄 Default view');
       });
     }
+    if ($('btnBothSliders')) {
+      $('btnBothSliders').addEventListener('click', () => {
+        bothSideSliders = !bothSideSliders;
+        updateHUD();
+        showToast(bothSideSliders ? '↕️ Top & Bottom sliders ON' : 'Bottom slider only');
+      });
+    }
     if ($('btnPauseTimer')) {
       $('btnPauseTimer').addEventListener('click', () => {
         if (mode !== 'ai' && mode !== 'local') return;
@@ -2778,12 +3121,14 @@
       trails.clear(); turnTimerSec = shotTimes[match.turn] || 0; turnTimerAcc = 0;
       updateHUD(); showToast('↩️ Shot undone!');
     });
-    $('btnStrikeNow').addEventListener('click', () => {
+    const triggerStrikeButton = () => {
       AudioFX.unlock();
       if (!canLocalControl()) return;
       if (lockedAim) fireStrike(lockedAim.dx, lockedAim.dz, lockedAim.power);
-      else fireStrike(0.06, -1, 0.88); // Crisp default break shot!
-    });
+      else fireStrike(0.06, match.turn === 0 ? -1 : 1, 0.88);
+    };
+    $('btnStrikeNow').addEventListener('click', triggerStrikeButton);
+    if ($('btnStrikeTop')) $('btnStrikeTop').addEventListener('click', triggerStrikeButton);
 
     // Share Suite & Direct WhatsApp Private Room buttons
     const openShareApk = () => openShareModal(roomCode ? 'room' : 'apk');
@@ -3067,6 +3412,61 @@
       });
     }
 
+    // Online Players Search Modal & Live Challenge bindings
+    if ($('btnOpenPlayers')) $('btnOpenPlayers').addEventListener('click', openPlayersModal);
+    if ($('btnLobbyPlayers')) $('btnLobbyPlayers').addEventListener('click', openPlayersModal);
+    if ($('btnClosePlayers')) $('btnClosePlayers').addEventListener('click', () => $('playersModal').classList.add('hidden'));
+    if ($('btnRefreshPlayers')) $('btnRefreshPlayers').addEventListener('click', requestPlayersList);
+    if ($('playerSearchInput')) {
+      let searchDebounce = null;
+      $('playerSearchInput').addEventListener('input', () => {
+        renderPlayersList();
+        if (searchDebounce) clearTimeout(searchDebounce);
+        searchDebounce = setTimeout(() => { if (wsOpen) wsSend({ type: 'PLAYERS_LIST', query: ($('playerSearchInput').value || '').trim() }); }, 160);
+      });
+    }
+    if ($('playerFilterSeg')) {
+      $('playerFilterSeg').querySelectorAll('button').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          playerFilter = btn.dataset.filter || 'all';
+          $('playerFilterSeg').querySelectorAll('button').forEach((b) => b.classList.toggle('active', b === btn));
+          renderPlayersList();
+        });
+      });
+    }
+    if ($('btnPlayersChangeFormat')) {
+      $('btnPlayersChangeFormat').addEventListener('click', () => {
+        $('playersModal').classList.add('hidden');
+        $('lobbyModal').classList.remove('hidden');
+      });
+    }
+    if ($('btnPlayersInviteWA')) {
+      $('btnPlayersInviteWA').addEventListener('click', () => {
+        if (wsOpen) {
+          $('playersModal').classList.add('hidden');
+          createPrivateRoomWithOptions(true);
+        } else {
+          openShareModal('apk');
+        }
+      });
+    }
+    if ($('btnAcceptChallenge')) {
+      $('btnAcceptChallenge').addEventListener('click', () => {
+        if (!pendingIncomingChallenge || !wsOpen) return;
+        wsSend({ type: 'CHALLENGE_ACCEPT', challengeId: pendingIncomingChallenge.challengeId });
+        pendingIncomingChallenge = null;
+        renderIncomingChallengeBar();
+      });
+    }
+    if ($('btnDeclineChallenge')) {
+      $('btnDeclineChallenge').addEventListener('click', () => {
+        if (!pendingIncomingChallenge || !wsOpen) return;
+        wsSend({ type: 'CHALLENGE_DECLINE', challengeId: pendingIncomingChallenge.challengeId });
+        pendingIncomingChallenge = null;
+        renderIncomingChallengeBar();
+      });
+    }
+
     document.querySelectorAll('.emoji-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         const em = btn.dataset.emoji;
@@ -3079,18 +3479,23 @@
       ev.preventDefault();
       const input = $('chatInput'); const text = input.value.trim(); if (!text) return; input.value = '';
       if (mode === 'online' || mode === 'spectator') wsSend({ type: 'CHAT', text });
-      else { addChatLine(prefs.name || 'You', text, false); showSpeech(text); }
+      else {
+        const sender = (mode === 'local' && players[match.turn]) ? players[match.turn].name : (prefs.name || 'You');
+        addChatLine(sender, text, false);
+        showSpeech(text);
+      }
     });
 
-    ['lobbyModal', 'leaderboardModal', 'shareModal', 'adminModal'].forEach((id) => {
-      $(id).addEventListener('click', (ev) => { if (ev.target === $(id)) $(id).classList.add('hidden'); });
+    ['lobbyModal', 'leaderboardModal', 'shareModal', 'adminModal', 'playersModal'].forEach((id) => {
+      const el = $(id);
+      if (el) el.addEventListener('click', (ev) => { if (ev.target === el) el.classList.add('hidden'); });
     });
   }
 
   bindUI();
   updateHUD();
   showSpeech('Good luck! 🤝');
-  addChatLine('', 'Drag the gold striker to aim & shoot, or tap 📤 Share to invite friends with QR!', true);
+  addChatLine('', 'Drag the gold striker to aim & shoot, tap 🔍 Players to challenge online, or 📤 Share!', true);
   connectWS();
   requestAnimationFrame(loop);
 })();

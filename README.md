@@ -2,15 +2,15 @@
 
 Handcrafted 3D multiplayer **Carrom King 3D Online** web app, zero-dependency Node.js 22 authoritative server, **Admin OTP Online Multiplayer**, advanced **Friend-Sharing Suite** (QR Code, WhatsApp, Native Share, Score Card PNG), and offline-capable signed **Android APK**.
 
-## Download Android APK v1.1.0 (Offline)
+## Download Android APK v1.1.1 (Offline)
 
-**[Download carrom-king-v1.1.apk (250 KB)](https://github.com/rakeshadsul04-cyber/carrom-king-online/raw/v1.1.0/releases/carrom-king-v1.1.apk)** — or visit the [**Releases**](https://github.com/rakeshadsul04-cyber/carrom-king-online/releases/tag/v1.1.0) page (Android 7.0+ / API 24–35, v2/v3 signed, zero Google Cloud dependency).
+**[Download carrom-king-v1.1.1.apk (250 KB)](https://github.com/rakeshadsul04-cyber/carrom-king-online/raw/v1.1.1/releases/carrom-king-v1.1.1.apk)** — or visit the [**Releases**](https://github.com/rakeshadsul04-cyber/carrom-king-online/releases/tag/v1.1.1) page (Android 7.0+ / API 24–35, v2/v3 signed, zero Google Cloud dependency).
 
-## What's New in v1.1.0
+## What's New in v1.1.1
 
-- **3D Royal Graphics & Bigger Coins**:
-  - True 3D pinhole perspective Carrom board with thick mitered mahogany rails, brass corner brackets, woven-net corner pockets with glowing `x2`/`x1` halos, and a `🎥 3D / 🗺️ 2D` camera toggle.
-  - Enlarged chunky 3D extruded coins (`COIN_RADIUS = 0.29`) and ornate solid-gold filigree striker (`STRIKER_RADIUS = 0.35`) with glowing 4-arrow aim ring.
+- **Bigger Coins, Bigger Gold Striker & 3D Royal Graphics**:
+  - True 3D pinhole perspective Carrom board with thick mitered mahogany rails, brass corner brackets, woven-net corner pockets (`POCKET_RADIUS = 0.54`) with glowing `x2`/`x1` halos, and a `🎥 3D / 🗺️ 2D` camera toggle.
+  - Extra-chunky enlarged 3D extruded coins (`COIN_RADIUS = 0.34`, `+17%` diameter) and oversized solid-gold filigree striker (`STRIKER_RADIUS = 0.42`, `+20%` diameter) with glowing 4-arrow aim ring.
   - Royal blue vs. crimson player HUD cards with pocketed coin pip trays, live streak badges, vertical green→yellow→red `POWER` gauge, left emoji/chat dock, carved gold slider, and `STRIKE!` button.
 - **Gameplay Upgrades**:
   - **⚡ Power Shot** (`1.22×` speed boost with golden trail), **🎯 Bank Aim** (2-segment wooden cushion reflection preview), **🔥 Hot Streaks**, and **↩️ Undo** (solo modes).
@@ -41,7 +41,7 @@ npm test                          # Runs automated engine & multiplayer test sui
 - `GET /api/health` — server uptime, rooms, online players, queue size, active OTPs
 - `GET /api/leaderboard` — parlour rankings
 - `GET /api/otp/validate?otp=123456` — pre-join validation for 6-digit OTP game passes
-- `GET /download/carrom-king.apk` — serves `dist/carrom-king-v1.1.apk`
+- `GET /download/carrom-king.apk` — serves `dist/carrom-king-v1.1.1.apk`
 
 ## Rebuild Offline Android APK
 

@@ -984,7 +984,7 @@ function createCarromServer(options) {
     }
 
     if (reqPath === '/download/carrom-king.apk') {
-      const apkPath = path.resolve(__dirname, '../dist/carrom-king-v1.1.apk');
+      const apkPath = path.resolve(__dirname, '../dist/carrom-king-v1.1.1.apk');
       fs.stat(apkPath, (err, stat) => {
         if (err || !stat.isFile()) {
           res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -993,7 +993,7 @@ function createCarromServer(options) {
         }
         res.writeHead(200, {
           'Content-Type': 'application/vnd.android.package-archive',
-          'Content-Disposition': 'attachment; filename="carrom-king-v1.1.apk"',
+          'Content-Disposition': 'attachment; filename="carrom-king-v1.1.1.apk"',
           'Content-Length': stat.size,
           'Cache-Control': 'no-cache'
         });

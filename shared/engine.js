@@ -15,10 +15,10 @@
   const FIXED_DT = 1 / 60;
   const SUBSTEPS = 4;
   const BOARD_HALF = 5.0;
-  const POCKET_POS = 4.46;
-  const POCKET_RADIUS = 0.48;
-  const POCKET_CAPTURE_COIN = 0.47;
-  const POCKET_CAPTURE_STRIKER = 0.43;
+  const POCKET_POS = 4.40;
+  const POCKET_RADIUS = 0.54;
+  const POCKET_CAPTURE_COIN = 0.52;
+  const POCKET_CAPTURE_STRIKER = 0.47;
   const POCKETS = [
     { x: -POCKET_POS, z: -POCKET_POS }, // 0: top-left
     { x: POCKET_POS, z: -POCKET_POS },  // 1: top-right
@@ -26,8 +26,8 @@
     { x: -POCKET_POS, z: POCKET_POS }   // 3: bottom-left
   ];
 
-  const COIN_RADIUS = 0.29;
-  const STRIKER_RADIUS = 0.35;
+  const COIN_RADIUS = 0.34;
+  const STRIKER_RADIUS = 0.42;
   const COIN_MASS = 1.0;
   const STRIKER_MASS = 2.6;
 
@@ -226,18 +226,18 @@
       queen = pieces[pieces.length - 1];
     }
 
-    // Inner ring: 6 alternating coins at radius 0.60 (zero overlap with center queen & neighbors)
-    const rInner = 0.60;
+    // Inner ring: 6 alternating coins at radius 0.70 (zero overlap with center queen & neighbors)
+    const rInner = 0.70;
     for (let i = 0; i < 6; i++) {
       const ang = (i * 60 - 90) * Math.PI / 180;
       const kind = i % 2 === 0 ? 'white' : 'black';
       pushPiece(kind, Math.cos(ang) * rInner, Math.sin(ang) * rInner);
     }
 
-    // Outer ring: 6 corner coins (white) at r = 1.20 + 6 edge-mid coins (black) at r = 1.0392305
-    // Hex-packed geometry guarantees >= 0.60 center spacing for all pairs (coin diameter = 0.58)
-    const rCorner = 1.20;
-    const rMid = 1.0392305;
+    // Outer ring: 6 corner coins (white) at r = 1.40 + 6 edge-mid coins (black) at r = 1.2124356
+    // Hex-packed geometry guarantees >= 0.70 center spacing for all pairs (coin diameter = 0.68)
+    const rCorner = 1.40;
+    const rMid = 1.2124356;
     for (let i = 0; i < 6; i++) {
       const angC = (i * 60 - 90) * Math.PI / 180;
       pushPiece('white', Math.cos(angC) * rCorner, Math.sin(angC) * rCorner);
@@ -618,7 +618,7 @@
         return;
       }
       for (let ring = 1; ring <= 8; ring++) {
-        const r = ring * 0.62;
+        const r = ring * 0.72;
         const count = 16;
         for (let k = 0; k < count; k++) {
           const ang = (k / count) * Math.PI * 2;
@@ -1166,8 +1166,8 @@
       maxShots: 5,
       setup: [
         { kind: 'white', x: 3.1, z: -2.6 },
-        { kind: 'black', x: 1.95, z: -0.25 },
-        { kind: 'black', x: 2.60, z: -0.55 }
+        { kind: 'black', x: 1.85, z: -0.22 },
+        { kind: 'black', x: 2.65, z: -0.56 }
       ]
     },
     {
@@ -1179,9 +1179,9 @@
       par: 3,
       maxShots: 6,
       setup: [
-        { kind: 'white', x: 2.25, z: -2.15 },
-        { kind: 'white', x: 2.92, z: -2.15 },
-        { kind: 'white', x: 2.585, z: -2.74 }
+        { kind: 'white', x: 2.15, z: -2.05 },
+        { kind: 'white', x: 2.89, z: -2.05 },
+        { kind: 'white', x: 2.52, z: -2.69 }
       ]
     },
     {

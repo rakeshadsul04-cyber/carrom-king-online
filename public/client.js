@@ -13,7 +13,7 @@
   const AudioFX = window.CarromAudio;
   const QR = window.CarromQR;
 
-  const APK_RELEASE_URL = 'https://github.com/rakeshadsul04-cyber/carrom-king-online/raw/v1.1.0/releases/carrom-king-v1.1.apk';
+  const APK_RELEASE_URL = 'https://github.com/rakeshadsul04-cyber/carrom-king-online/raw/v1.1.1/releases/carrom-king-v1.1.1.apk';
 
   const CANVAS_SIZE = 900;
   const HALF_CANVAS = CANVAS_SIZE / 2;
@@ -563,7 +563,7 @@
       const ang = i * Math.PI * 0.5 + Math.PI * 0.25;
       const ca = Math.cos(ang), sa = Math.sin(ang);
       const px = -sa, pz = ca;
-      const s = 1.85, e = 3.72;
+      const s = 1.92, e = 3.72;
       g.strokeStyle = arena.lineColor;
       g.lineWidth = 2.2;
       strokeWorldLine(g, ca * s, sa * s, ca * e, sa * e, 4, 0);
@@ -585,10 +585,10 @@
       g.stroke();
     }
 
-    // 4 Double Baseline Tracks + Vermilion End Circles (enlarged for 0.35 striker!)
+    // 4 Double Baseline Tracks + Vermilion End Circles (enlarged for 0.42 striker!)
     const blZ = Engine.BASELINE_Z;
-    const blX = Engine.BASELINE_X_LIMIT;
-    const gap = 0.26; // total trackGap = 0.52 world units
+    const blX = 2.95;
+    const gap = 0.29; // total trackGap = 0.58 world units
     const rotPt = (x, z, k) => {
       if (k === 0) return [x, z];
       if (k === 1) return [-z, x];
@@ -623,10 +623,10 @@
       }
     }
 
-    // Traditional Center 8-Point Compass Rose (enlarged to 1.28 for bigger coins!)
-    const roseOuter = 1.28;
-    const roseMid = 0.78;
-    const roseInner = 0.34;
+    // Traditional Center 8-Point Compass Rose (enlarged to 1.48 for bigger coins!)
+    const roseOuter = 1.48;
+    const roseMid = 0.90;
+    const roseInner = 0.38;
 
     g.strokeStyle = arena.lineColor;
     g.lineWidth = 2.5;
@@ -684,7 +684,7 @@
 
   function drawCoin3D(kind, wx, wz, worldR, scaleFactor) {
     const sc = scaleFactor || 1;
-    const h = prefs.view3D ? (0.23 * sc) : (0.04 * sc);
+    const h = prefs.view3D ? (0.27 * sc) : (0.04 * sc);
     const g = computePieceEllipse(wx, wz, worldR * sc, h);
 
     ctx.save();
@@ -805,7 +805,7 @@
     const ownerIdx = (match.turn === 0 || match.turn === 1) ? match.turn : 0;
     const ownerSkinId = (players[ownerIdx] && players[ownerIdx].strikerSkin) || prefs.strikerSkin;
     const skin = Engine.getStrikerSkin(ownerSkinId);
-    const h = prefs.view3D ? 0.27 : 0.05;
+    const h = prefs.view3D ? 0.32 : 0.05;
     const g = computePieceEllipse(wx, wz, worldR, h);
 
     ctx.save();
@@ -1286,7 +1286,7 @@
     if (!canLocalControl() || !match.striker || match.striker.state !== 'active') return;
     const cp = pointerToCanvas(ev);
     const sPos = projectWorld(match.striker.x, 0.14, match.striker.z);
-    if (Math.hypot(cp.x - sPos.x, cp.y - sPos.y) <= 115) {
+    if (Math.hypot(cp.x - sPos.x, cp.y - sPos.y) <= 125) {
       draggingAim = true;
       pointerId = ev.pointerId;
       aimPower = 0;
@@ -1731,7 +1731,7 @@
         : `Code: ${roomCode}`;
       return `👑 Join my Carrom King 3D match!\n${otpLine}Room Code: ${roomCode}\n${joinLink}\nDownload Android APK: ${APK_RELEASE_URL}`;
     }
-    return `👑 Play Carrom King 3D with me!\n${pName} · ${progress.cupsWon} 🏆 Cups · ${totalStars}/${maxStars} ★ Stars\nDownload Free Offline Android APK (v1.1):\n${APK_RELEASE_URL}`;
+    return `👑 Play Carrom King 3D with me!\n${pName} · ${progress.cupsWon} 🏆 Cups · ${totalStars}/${maxStars} ★ Stars\nDownload Free Offline Android APK (v1.1.1):\n${APK_RELEASE_URL}`;
   }
 
   function getShareQrUrl(tab) {
@@ -1751,7 +1751,7 @@
     $('shareMessageBox').value = getShareText(activeShareTab);
     $('shareQrCaption').textContent = (activeShareTab === 'room' && roomCode)
       ? (activeOtp ? `Scan OTP ${formatOtp(activeOtp)}` : `Scan to Join ${roomCode}`)
-      : 'Scan to Download APK v1.1';
+      : 'Scan to Download APK v1.1.1';
     if (QR) {
       QR.draw($('shareQrCanvas'), getShareQrUrl(activeShareTab), { size: 220, fg: '#2b160b', bg: '#fbf4e6', quiet: 3 });
     }
@@ -1800,7 +1800,7 @@
     g.textAlign = 'left'; g.fillStyle = '#e6c57a'; g.font = 'bold 19px sans-serif';
     g.fillText(`🏆 Cups: ${progress.cupsWon}    ★ Stars: ${getTotalChallengeStars()}/${Engine.TRICK_SHOTS.length * 3}    Wins: ${progress.matchesWon}`, 62, 386);
     g.fillStyle = '#c4b196'; g.font = '15px sans-serif';
-    g.fillText('Scan QR to play Carrom King 3D v1.1 on Android!', 62, 420);
+    g.fillText('Scan QR to play Carrom King 3D v1.1.1 on Android!', 62, 420);
 
     // Embedded scannable QR code
     if (QR) {
@@ -1809,7 +1809,7 @@
       g.fillStyle = '#fbf4e6'; g.fillRect(542, 130, 200, 200);
       g.drawImage(qrC, 542, 130);
       g.fillStyle = '#ffe18f'; g.font = 'bold 15px sans-serif'; g.textAlign = 'center';
-      g.fillText(activeShareTab === 'room' && roomCode ? (activeOtp ? `OTP: ${formatOtp(activeOtp)}` : `JOIN: ${roomCode}`) : 'GET APK v1.1', 642, 355);
+      g.fillText(activeShareTab === 'room' && roomCode ? (activeOtp ? `OTP: ${formatOtp(activeOtp)}` : `JOIN: ${roomCode}`) : 'GET APK v1.1.1', 642, 355);
     }
 
     const dataUrl = c.toDataURL('image/png');
@@ -1866,7 +1866,7 @@
     const linkLine = (!IS_ANDROID_APP && location.protocol.startsWith('http'))
       ? `${location.origin}${location.pathname}?otp=${pass.otp}\n`
       : '';
-    return `🔐 Carrom King 3D — Online Multiplayer OTP\nGame OTP: ${formatOtp(pass.otp)} (Room: ${pass.code})\n${arenaName} · ${ruleLabel} · Prize ${Number(pass.prize || 2000).toLocaleString()}\nValid for ~${minsLeft} min\n${linkLine}APK v1.1: ${APK_RELEASE_URL}`;
+    return `🔐 Carrom King 3D — Online Multiplayer OTP\nGame OTP: ${formatOtp(pass.otp)} (Room: ${pass.code})\n${arenaName} · ${ruleLabel} · Prize ${Number(pass.prize || 2000).toLocaleString()}\nValid for ~${minsLeft} min\n${linkLine}APK v1.1.1: ${APK_RELEASE_URL}`;
   }
 
   function updateAdminServerRow() {

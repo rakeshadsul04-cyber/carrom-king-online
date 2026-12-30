@@ -9,16 +9,100 @@
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
+  <!-- Carrom King 3D Mobile Game Home Hub -->
+  <section class="home-screen" id="homeScreen" aria-label="Carrom King 3D Home">
+    <div class="home-inner">
+      <header class="home-topbar">
+        <button class="home-profile-pill" id="btnHomeProfile" type="button" title="Customize Avatar & Name">
+          <span class="home-avatar-badge" id="homeAvatarIcon">👑</span>
+          <span class="home-profile-name" id="homePlayerName">Champion</span>
+        </button>
+
+        <div class="home-wallet-group">
+          <div class="coin-wallet-pill" title="Gold Coin Wallet">
+            <span class="coin-stack-ico" aria-hidden="true">🪙</span>
+            <strong id="homeCoinWallet">25,000</strong>
+            <button class="wallet-bonus-btn" id="btnClaimBonus" type="button" title="Claim +5,000 Free Coins">+5K</button>
+          </div>
+          <button class="btn btn-icon home-icon-btn" id="btnHomeMute" type="button" title="Toggle sound" aria-label="Toggle sound">🔊</button>
+          <a class="btn btn-apk btn-xs" id="btnHomeDownloadApk" href="/download/carrom-king.apk" download="carrom-king-v1.4.apk">APK</a>
+        </div>
+      </header>
+
+      <div class="home-hero">
+        <div class="home-crown-glow" aria-hidden="true">
+          <div class="home-crown-ring">
+            <svg viewBox="0 0 64 64" width="44" height="44"><path fill="#ffe89c" stroke="#70440a" stroke-width="2" d="M10 44h44l5-24-15 10-12-19-12 19-15-10 5 24zm2 5h40v6H12v-6z"/></svg>
+          </div>
+        </div>
+        <h2 class="home-logo-title">CARROM KING <span>3D</span></h2>
+        <div class="home-logo-sub" id="homeArenaTag">🌍 INDIA · MUMBAI CLUB · 3D ROYAL EDITION</div>
+
+        <button class="home-play-cta" id="btnHomePlayNow" type="button">
+          <span class="play-tri">▶</span>
+          <span>PLAY 3D MATCH</span>
+        </button>
+      </div>
+
+      <div class="home-mode-grid">
+        <button class="home-mode-card world" id="btnHomeWorld" type="button">
+          <span class="hmc-ico">🌍</span>
+          <strong>PLAY GLOBALLY</strong>
+          <span>7 World Tour Arenas</span>
+        </button>
+        <button class="home-mode-card friends" id="btnHomeFriends" type="button">
+          <span class="hmc-ico">👥</span>
+          <strong>PLAY WITH FRIENDS</strong>
+          <span>2P · Online · WhatsApp</span>
+        </button>
+        <button class="home-mode-card practice" id="btnHomePractice" type="button">
+          <span class="hmc-ico">🎯</span>
+          <strong>PRACTISE MODE</strong>
+          <span>Hex Coin Sandbox</span>
+        </button>
+        <button class="home-mode-card cup" id="btnHomeChallenges" type="button">
+          <span class="hmc-ico">🏆</span>
+          <strong>ROYAL CUP &amp; TRICKS</strong>
+          <span>3 Rounds · 5 Puzzles</span>
+        </button>
+      </div>
+
+      <nav class="home-bottom-nav" aria-label="Game menu">
+        <button class="hbn-btn" id="btnHomeShop" type="button">
+          <span class="hbn-ico">🎨</span>
+          <span>Shop</span>
+        </button>
+        <button class="hbn-btn" id="btnHomePlayers" type="button">
+          <span class="hbn-ico">🔍</span>
+          <span>Players</span>
+        </button>
+        <button class="hbn-btn" id="btnHomeAdmin" type="button">
+          <span class="hbn-ico">🔐</span>
+          <span>OTP Admin</span>
+        </button>
+        <button class="hbn-btn" id="btnHomeRanks" type="button">
+          <span class="hbn-ico">🏅</span>
+          <span>Ranks</span>
+        </button>
+        <button class="hbn-btn" id="btnHomeShare" type="button">
+          <span class="hbn-ico">📤</span>
+          <span>Share</span>
+        </button>
+      </nav>
+    </div>
+  </section>
+
   <div class="app-shell">
-    <!-- Top Compact Parlour Bar -->
+    <!-- Slim Mobile-Game Top Bar -->
     <header class="topbar">
       <div class="brand">
+        <button class="btn btn-icon btn-home-nav" id="btnGoHome" type="button" title="Home Menu" aria-label="Home Menu">🏠</button>
         <div class="brand-mark" aria-hidden="true">
           <svg viewBox="0 0 24 24"><path d="M5 17h14l1.5-8.5L16 12l-4-6.5L8 12 3.5 8.5 5 17zm1 2.5h12v1.5H6v-1.5z"/></svg>
         </div>
         <div class="brand-text">
           <h1>Carrom King 3D</h1>
-          <div class="brand-sub" id="arenaSubLabel">Mumbai Club · Classic</div>
+          <div class="brand-sub" id="arenaSubLabel">India · Classic 3D</div>
         </div>
       </div>
 
@@ -27,13 +111,15 @@
           <span class="status-dot" id="netStatusDot"></span>
           <span id="netStatusText">Offline Play</span>
         </span>
-        <button class="btn btn-players" id="btnOpenPlayers" type="button">🔍 Players</button>
-        <button class="btn btn-admin" id="btnOpenAdmin" type="button">🔐 Admin</button>
-        <button class="btn btn-share" id="btnOpenShare" type="button">📤 Share</button>
-        <a class="btn btn-apk" id="btnDownloadApk" href="/download/carrom-king.apk" download="carrom-king-v1.3.apk">Get APK</a>
-        <button class="btn" id="btnLeaderboard" type="button">Rankings</button>
+        <button class="btn btn-world" id="btnOpenWorld" type="button" title="Play Globally — 7 World Tour Arenas"><span class="tb-ico">🌍</span><span class="tb-lbl"> World</span></button>
+        <button class="btn btn-shop" id="btnOpenShop" type="button" title="Striker, Puck & Avatar Shop"><span class="tb-ico">🎨</span><span class="tb-lbl"> Shop</span></button>
+        <button class="btn btn-players" id="btnOpenPlayers" type="button" title="Search Online Players"><span class="tb-ico">🔍</span><span class="tb-lbl"> Players</span></button>
+        <button class="btn btn-admin" id="btnOpenAdmin" type="button" title="Admin OTP Multiplayer"><span class="tb-ico">🔐</span><span class="tb-lbl"> Admin</span></button>
+        <button class="btn btn-share" id="btnOpenShare" type="button" title="Share & Invite"><span class="tb-ico">📤</span><span class="tb-lbl"> Share</span></button>
+        <a class="btn btn-apk" id="btnDownloadApk" href="/download/carrom-king.apk" download="carrom-king-v1.4.apk"><span class="tb-lbl">Get APK</span><span class="tb-apk-ico">📲</span></a>
+        <button class="btn btn-desktop-only" id="btnLeaderboard" type="button">Rankings</button>
         <button class="btn btn-icon" id="btnMute" type="button" title="Toggle sound" aria-label="Toggle sound">🔊</button>
-        <button class="btn btn-primary" id="btnOpenLobby" type="button">New Match</button>
+        <button class="btn btn-primary" id="btnOpenLobby" type="button" title="Match Setup"><span class="tb-ico">⚙️</span><span class="tb-lbl"> Match</span></button>
       </div>
     </header>
 
@@ -80,10 +166,16 @@
           </div>
         </div>
 
-        <!-- Royal Blue vs Crimson Player Cards & Gold Laurel Banner -->
+        <!-- Carrom King Player Cards with Avatar Circular Timer Rings & Gold Coin Prize Stack -->
         <div class="royal-hud">
           <div class="royal-card blue active" id="cardP0">
-            <div class="royal-avatar" id="avatarP0">W</div>
+            <div class="avatar-frame-wrap">
+              <svg class="avatar-ring-svg" viewBox="0 0 48 48" aria-hidden="true">
+                <circle class="ring-bg" cx="24" cy="24" r="21" />
+                <circle class="ring-fg" id="ringP0" cx="24" cy="24" r="21" />
+              </svg>
+              <div class="royal-avatar" id="avatarP0">👑</div>
+            </div>
             <div class="royal-meta">
               <div class="royal-name-row">
                 <span class="royal-name" id="nameP0">Champion</span>
@@ -95,23 +187,32 @@
                 <span class="signal-bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
               </div>
               <div class="coin-tray" id="trayP0" aria-label="Player 1 pocketed coins"></div>
-              <div class="royal-role-sub"><span id="roleP0">White Coins</span> · <strong id="coinsP0">0/9</strong></div>
+              <div class="royal-role-sub"><span id="roleP0">White</span> · <strong id="coinsP0">0/9</strong></div>
             </div>
           </div>
 
           <div class="royal-center-crest">
+            <div class="prize-stack-hero" id="hudPrizePill">
+              <span class="prize-coins-ico" aria-hidden="true">🪙</span>
+              <strong id="hudPrizeVal">2,000</strong>
+            </div>
             <div class="crest-banner">
               <div class="crest-title" id="hudModeLabel">CLASSIC 3D</div>
-              <div class="crest-sub" id="hudArenaShort">MUMBAI ARENA</div>
+              <div class="crest-sub" id="hudArenaShort">INDIA · MUMBAI</div>
             </div>
-            <div class="prize-pill" id="hudPrizePill">🪙 Prize: 2,000</div>
             <div class="series-pill hidden" id="hudSeriesPill">Round 1/3 · 0–0</div>
             <div class="turn-timer-pill" id="turnTimerPill">YOUR TURN • 0:05</div>
             <div class="queen-status" id="hudQueenStatus">Queen on Board</div>
           </div>
 
           <div class="royal-card crimson right" id="cardP1">
-            <div class="royal-avatar" id="avatarP1">B</div>
+            <div class="avatar-frame-wrap">
+              <svg class="avatar-ring-svg" viewBox="0 0 48 48" aria-hidden="true">
+                <circle class="ring-bg" cx="24" cy="24" r="21" />
+                <circle class="ring-fg" id="ringP1" cx="24" cy="24" r="21" />
+              </svg>
+              <div class="royal-avatar" id="avatarP1">🤖</div>
+            </div>
             <div class="royal-meta">
               <div class="royal-name-row">
                 <span class="streak-pill hidden" id="streakP1">🔥 2×</span>
@@ -123,9 +224,36 @@
                 <span class="royal-score" id="scoreP1">0</span>
               </div>
               <div class="coin-tray" id="trayP1" aria-label="Player 2 pocketed coins"></div>
-              <div class="royal-role-sub"><strong id="coinsP1">0/9</strong> · <span id="roleP1">Black Coins</span></div>
+              <div class="royal-role-sub"><strong id="coinsP1">0/9</strong> · <span id="roleP1">Black</span></div>
             </div>
           </div>
+        </div>
+
+        <!-- Practice Mode Hexagonal Coin Spawner Bar (Screenshot 4 Style) -->
+        <div class="practice-bar hidden" id="practiceBar">
+          <div class="hex-spawner-row">
+            <button class="hex-btn" id="btnSpawnWhite" type="button" title="Place White Coin">
+              <span class="hex-tile"><i class="hex-coin white"></i></span>
+              <span class="hex-badge" id="pracWhiteCnt">6</span>
+              <span class="hex-lbl">White</span>
+            </button>
+            <button class="hex-btn" id="btnSpawnBlack" type="button" title="Place Black/Color Coin">
+              <span class="hex-tile"><i class="hex-coin black"></i></span>
+              <span class="hex-badge" id="pracBlackCnt">6</span>
+              <span class="hex-lbl">Black</span>
+            </button>
+            <button class="hex-btn" id="btnSpawnQueen" type="button" title="Place Red Queen">
+              <span class="hex-tile"><i class="hex-coin queen"></i></span>
+              <span class="hex-badge" id="pracQueenCnt">0</span>
+              <span class="hex-lbl">Queen</span>
+            </button>
+            <button class="hex-btn" id="btnSpawnRack" type="button" title="Rack Full 19-Coin Centre Circle">
+              <span class="hex-tile"><i class="hex-coin rack"></i></span>
+              <span class="hex-lbl">Centre Circle</span>
+            </button>
+            <button class="btn btn-danger btn-xs" id="btnPracticeClear" type="button">🧹 Clear</button>
+          </div>
+          <div class="practice-hint" id="practiceHint">Tap a Hex coin + tap the 3D board to place, or drag any coin freely!</div>
         </div>
 
         <!-- Top Baseline Slider (Both-Side Striker Movement for 2P / Toggle) -->
@@ -595,7 +723,37 @@
         </div>
       </div>
 
-      <a class="btn btn-apk hidden" id="btnLobbyDownloadApk" href="/download/carrom-king.apk" download="carrom-king-v1.3.apk" style="width:100%;margin-top:6px;">Download Android APK v1.3 (Offline)</a>
+      <a class="btn btn-apk hidden" id="btnLobbyDownloadApk" href="/download/carrom-king.apk" download="carrom-king-v1.4.apk" style="width:100%;margin-top:6px;">Download Android APK v1.4 (Offline)</a>
+    </div>
+  </div>
+
+  <!-- Play Globally — 7 World Tour Arenas Modal (Screenshot 3 Style) -->
+  <div class="modal-backdrop hidden" id="worldModal" role="dialog" aria-modal="true" aria-labelledby="worldTitle">
+    <div class="modal-card world-modal-card">
+      <div class="modal-header">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <h2 id="worldTitle">🌍 PLAY GLOBALLY</h2>
+          <span class="coin-wallet-pill" style="font-size:0.74rem;padding:3px 9px;">🪙 <strong id="worldCoinWallet">25,000</strong></span>
+        </div>
+        <button class="btn" id="btnCloseWorld" type="button">Close</button>
+      </div>
+      <div class="world-grid" id="worldArenaGrid"></div>
+    </div>
+  </div>
+
+  <!-- Striker, Puck/Coin & Avatar Shop Modal -->
+  <div class="modal-backdrop hidden" id="shopModal" role="dialog" aria-modal="true" aria-labelledby="shopTitle">
+    <div class="modal-card" style="max-width:520px;">
+      <div class="modal-header">
+        <h2 id="shopTitle">🎨 Royal Shop &amp; Skins</h2>
+        <button class="btn" id="btnCloseShop" type="button">Close</button>
+      </div>
+      <div class="segmented" id="shopTabSeg" style="margin-bottom:12px;">
+        <button class="seg-btn active" type="button" data-tab="strikers">Strikers (6)</button>
+        <button class="seg-btn" type="button" data-tab="pucks">Pucks / Coins (4)</button>
+        <button class="seg-btn" type="button" data-tab="avatars">Avatars (8)</button>
+      </div>
+      <div id="shopTabBody"></div>
     </div>
   </div>
 

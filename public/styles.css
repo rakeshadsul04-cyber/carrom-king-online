@@ -1409,5 +1409,574 @@ button { cursor: pointer; }
   }
 }
 
+/* =========================================================
+   v1.4.0 — True 3D Android Mobile Game Edition Styles
+   ========================================================= */
+:root {
+  --table-bg-top: #0e4c45;
+  --table-bg-bot: #062420;
+  --thumb-body: #f6efe0;
+  --thumb-rim: #c79739;
+  --thumb-glyph: #b83227;
+}
+
+html, body {
+  background: radial-gradient(ellipse 92% 72% at 50% 18%, var(--table-bg-top) 0%, #092c28 58%, var(--table-bg-bot) 100%);
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior: none;
+}
+input, textarea, select {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* ---------- Full-Screen Mobile Game Home Hub ---------- */
+.modal-backdrop {
+  z-index: 70;
+}
+.home-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 14px;
+  background:
+    radial-gradient(ellipse 90% 60% at 50% 10%, rgba(28, 132, 118, 0.55) 0%, rgba(9, 44, 40, 0.96) 55%, #051917 100%);
+  overflow-y: auto;
+}
+.home-inner {
+  width: 100%;
+  max-width: 460px;
+  min-height: min(690px, calc(100dvh - 28px));
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 14px 14px 12px;
+  border-radius: 24px;
+  border: 2px solid rgba(242, 204, 118, 0.55);
+  background:
+    radial-gradient(circle at 50% 24%, rgba(255, 208, 92, 0.16), transparent 52%),
+    linear-gradient(180deg, rgba(14, 72, 66, 0.94), rgba(6, 30, 28, 0.97));
+  box-shadow: 0 28px 70px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 240, 195, 0.35);
+}
+.home-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.home-profile-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 11px 5px 5px;
+  border-radius: 999px;
+  background: rgba(8, 28, 26, 0.72);
+  border: 1.5px solid rgba(240, 204, 120, 0.55);
+  min-width: 0;
+}
+.home-avatar-badge {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 30% 25%, #fff6d9, #d7a343 70%, #7d5210);
+  border: 1.5px solid #fff0be;
+  display: grid;
+  place-items: center;
+  font-size: 1rem;
+  flex-shrink: 0;
+}
+.home-profile-name {
+  font-size: 0.82rem;
+  font-weight: 800;
+  color: #fff6de;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 110px;
+}
+.home-wallet-group {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.coin-wallet-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 4px 4px 8px;
+  border-radius: 999px;
+  background: rgba(14, 10, 6, 0.72);
+  border: 1.5px solid #e6b850;
+  font-size: 0.8rem;
+  color: #ffe28c;
+  font-variant-numeric: tabular-nums;
+}
+.wallet-bonus-btn {
+  border: none;
+  border-radius: 999px;
+  padding: 2px 7px;
+  font-size: 0.66rem;
+  font-weight: 900;
+  background: linear-gradient(180deg, #3bd671, #1b8c44);
+  color: #05200e;
+}
+.home-icon-btn {
+  padding: 5px 8px;
+  font-size: 0.88rem;
+}
+
+.home-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 8px;
+  padding: 6px 0 4px;
+}
+.home-crown-glow {
+  width: 84px;
+  height: 84px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(circle, rgba(255, 214, 96, 0.42) 0%, rgba(255, 214, 96, 0) 72%);
+}
+.home-crown-ring {
+  width: 68px;
+  height: 68px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(circle at 32% 28%, #ffe99e, #ca8e25 68%, #633e09 100%);
+  border: 2.5px solid #fff3c7;
+  box-shadow: 0 0 26px rgba(255, 210, 88, 0.55), 0 8px 18px rgba(0, 0, 0, 0.5);
+}
+.home-logo-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 2rem;
+  font-weight: 900;
+  letter-spacing: 0.05em;
+  color: #ffe38f;
+  text-shadow: 0 4px 12px rgba(0, 0, 0, 0.7), 0 0 22px rgba(255, 200, 72, 0.35);
+  line-height: 1.05;
+}
+.home-logo-title span {
+  display: inline-block;
+  font-size: 1.15rem;
+  vertical-align: middle;
+  padding: 2px 8px;
+  margin-left: 4px;
+  border-radius: 8px;
+  background: linear-gradient(180deg, #ff6b63, #b6241d);
+  border: 1px solid #ffd5cf;
+  color: #fff;
+}
+.home-logo-sub {
+  font-size: 0.7rem;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: #a9e5dc;
+}
+.home-play-cta {
+  margin-top: 8px;
+  width: 100%;
+  padding: 14px 20px;
+  border-radius: 16px;
+  border: 2.5px solid #fff5ce;
+  background: linear-gradient(180deg, #ffe899 0%, #e6a82d 55%, #a8640e 100%);
+  color: #2b1404;
+  font-family: var(--font-display);
+  font-size: 1.25rem;
+  font-weight: 900;
+  letter-spacing: 0.07em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  box-shadow: 0 0 28px rgba(255, 206, 84, 0.45), 0 8px 20px rgba(0, 0, 0, 0.55), inset 0 2px 2px rgba(255,255,255,0.7);
+  transition: transform 0.12s ease, filter 0.15s ease;
+}
+.home-play-cta:hover { transform: scale(1.02); filter: brightness(1.06); }
+.home-play-cta:active { transform: scale(0.98); }
+
+.home-mode-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.home-mode-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 4px;
+  padding: 14px 10px;
+  border-radius: 16px;
+  border: 1.8px solid rgba(255, 240, 195, 0.42);
+  color: #fff8eb;
+  box-shadow: 0 10px 22px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255,255,255,0.3);
+  transition: transform 0.12s ease, border-color 0.15s ease;
+}
+.home-mode-card:hover { transform: translateY(-2px); border-color: #ffe28c; }
+.home-mode-card .hmc-ico { font-size: 1.65rem; line-height: 1.1; }
+.home-mode-card strong { font-size: 0.78rem; letter-spacing: 0.04em; }
+.home-mode-card span { font-size: 0.67rem; opacity: 0.9; }
+.home-mode-card.world { background: linear-gradient(155deg, #7c2496, #321258); border-color: rgba(255, 130, 228, 0.55); }
+.home-mode-card.friends { background: linear-gradient(155deg, #1e74ba, #0f3863); border-color: rgba(128, 212, 255, 0.55); }
+.home-mode-card.practice { background: linear-gradient(155deg, #d96926, #7a2d0d); border-color: rgba(255, 204, 128, 0.58); }
+.home-mode-card.cup { background: linear-gradient(155deg, #b8322a, #5c1412); border-color: rgba(255, 214, 120, 0.55); }
+
+.home-bottom-nav {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 6px;
+  padding: 6px;
+  border-radius: 16px;
+  background: rgba(6, 20, 18, 0.85);
+  border: 1px solid rgba(242, 204, 118, 0.35);
+}
+.hbn-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 2px;
+  border-radius: 10px;
+  border: none;
+  background: transparent;
+  color: #dff5ef;
+  font-size: 0.64rem;
+  font-weight: 700;
+}
+.hbn-btn:hover { background: rgba(242, 204, 118, 0.16); color: #ffe399; }
+.hbn-ico { font-size: 1.15rem; line-height: 1; }
+
+/* ---------- Top Bar Buttons & Avatar SVG Circular Timer Ring ---------- */
+.btn-home-nav { padding: 5px 8px; font-size: 0.9rem; }
+.btn-world {
+  background: linear-gradient(180deg, #822699, #441259);
+  border-color: rgba(240, 160, 255, 0.55);
+  color: #fdeeff;
+}
+.btn-shop {
+  background: linear-gradient(180deg, #cc6d24, #7a350d);
+  border-color: rgba(255, 214, 130, 0.58);
+  color: #fff6e6;
+}
+.tb-apk-ico { display: none; }
+
+.avatar-frame-wrap {
+  position: relative;
+  width: 48px;
+  height: 48px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+}
+.avatar-ring-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+  pointer-events: none;
+}
+.avatar-ring-svg .ring-bg {
+  fill: none;
+  stroke: rgba(0, 0, 0, 0.45);
+  stroke-width: 3.5;
+}
+.avatar-ring-svg .ring-fg {
+  fill: none;
+  stroke: #ffd86b;
+  stroke-width: 3.5;
+  stroke-linecap: round;
+  stroke-dasharray: 132;
+  stroke-dashoffset: 0;
+  transition: stroke-dashoffset 0.25s linear, stroke 0.2s ease;
+}
+.avatar-ring-svg .ring-fg.urgent {
+  stroke: #ff5c54;
+}
+.royal-avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 2px solid #f6cf73;
+  font-size: 1.12rem;
+}
+
+.prize-stack-hero {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 12px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #6e4512, #382006);
+  border: 1.5px solid #ffd56b;
+  box-shadow: 0 0 14px rgba(255, 206, 84, 0.35);
+  font-family: var(--font-display);
+  font-size: 0.9rem;
+  font-weight: 900;
+  color: #ffe799;
+}
+.prize-coins-ico { font-size: 1rem; }
+
+/* ---------- Practice Mode Hexagonal Spawner Bar (Screenshot 4 Style) ---------- */
+.practice-bar {
+  width: 100%;
+  max-width: 720px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 7px 10px;
+  border-radius: 14px;
+  background: linear-gradient(180deg, rgba(44, 30, 82, 0.94), rgba(22, 16, 48, 0.96));
+  border: 1.5px solid rgba(255, 214, 118, 0.52);
+  box-shadow: var(--shadow-soft);
+}
+.hex-spawner-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.hex-btn {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  background: transparent;
+  border: none;
+  padding: 2px 4px;
+  color: #f4eeff;
+}
+.hex-tile {
+  width: 44px;
+  height: 44px;
+  clip-path: polygon(50% 0%, 95% 25%, 95% 75%, 50% 100%, 5% 75%, 5% 25%);
+  background: linear-gradient(180deg, #ffffff, #d7dceb);
+  display: grid;
+  place-items: center;
+  box-shadow: inset 0 2px 4px rgba(255,255,255,0.8);
+  transition: transform 0.12s ease, background 0.15s ease;
+}
+.hex-btn.active .hex-tile {
+  background: linear-gradient(180deg, #ffe88a, #f09e24);
+  transform: scale(1.08);
+}
+.hex-coin {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: block;
+  border: 2px solid rgba(0, 0, 0, 0.25);
+}
+.hex-coin.white { background: radial-gradient(circle at 35% 30%, #fffdf8, #d9bc91); }
+.hex-coin.black { background: radial-gradient(circle at 35% 30%, #5c534c, #17120e); }
+.hex-coin.queen { background: radial-gradient(circle at 35% 30%, #ff79b0, #c81b63); }
+.hex-coin.rack {
+  background:
+    radial-gradient(circle at 50% 50%, #d81b60 0 28%, transparent 30%),
+    conic-gradient(#f0e1c6 0 45deg, #222 45deg 90deg, #f0e1c6 90deg 135deg, #222 135deg 180deg, #f0e1c6 180deg 225deg, #222 225deg 270deg, #f0e1c6 270deg 315deg, #222 315deg 360deg);
+}
+.hex-badge {
+  position: absolute;
+  top: 0;
+  right: 2px;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: #e53935;
+  border: 1.5px solid #fff;
+  color: #fff;
+  font-size: 0.62rem;
+  font-weight: 900;
+  display: grid;
+  place-items: center;
+}
+.hex-lbl { font-size: 0.63rem; font-weight: 700; color: #e6dcff; }
+.practice-hint { font-size: 0.66rem; color: #ffe08a; text-align: center; }
+
+/* ---------- Wooden Striker-Disc Slider (Matches Screenshot 2 & 4!) ---------- */
+.striker-range {
+  height: 18px;
+  background: linear-gradient(180deg, #4b2d18, #7d502d 55%, #4a2a14);
+  border: 2px solid #e6b858;
+}
+.striker-range::-webkit-slider-thumb {
+  width: 34px;
+  height: 34px;
+  background: radial-gradient(circle at 35% 30%, #fffdf8 0%, var(--thumb-body) 52%, var(--thumb-rim) 88%, var(--thumb-glyph) 100%);
+  border: 2.5px solid #ffe594;
+  box-shadow: 0 0 10px rgba(255, 224, 130, 0.55), 0 4px 10px rgba(0, 0, 0, 0.65);
+}
+.striker-range::-moz-range-thumb {
+  width: 34px;
+  height: 34px;
+  background: radial-gradient(circle at 35% 30%, #fffdf8 0%, var(--thumb-body) 52%, var(--thumb-rim) 88%, var(--thumb-glyph) 100%);
+  border: 2.5px solid #ffe594;
+  box-shadow: 0 0 10px rgba(255, 224, 130, 0.55), 0 4px 10px rgba(0, 0, 0, 0.65);
+}
+
+/* ---------- Play Globally World Tour Cosmic Modal (Screenshot 3 Style!) ---------- */
+.world-modal-card {
+  max-width: 680px;
+  background:
+    repeating-linear-gradient(135deg, rgba(255, 70, 175, 0.08) 0 12px, transparent 12px 34px),
+    radial-gradient(ellipse at 50% 25%, #691b5e 0%, #2c0d3d 52%, #130620 100%);
+  border: 2px solid rgba(255, 198, 92, 0.72);
+}
+.world-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+}
+.world-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 10px;
+  border-radius: 14px;
+  background: linear-gradient(180deg, rgba(28, 12, 48, 0.88), rgba(14, 6, 26, 0.94));
+  border: 1.5px solid rgba(255, 180, 110, 0.42);
+  box-shadow: 0 8px 20px rgba(0,0,0,0.45);
+}
+.world-card.active {
+  border-color: #ffe28c;
+  box-shadow: 0 0 16px rgba(255, 210, 90, 0.45);
+}
+.world-svg-wrap {
+  width: 100%;
+  height: 76px;
+  display: grid;
+  place-items: center;
+}
+.world-ribbon {
+  width: 100%;
+  padding: 3px 10px;
+  border-radius: 6px;
+  text-align: center;
+  font-size: 0.8rem;
+  font-weight: 900;
+  letter-spacing: 0.1em;
+  color: #fff;
+  text-shadow: 0 2px 4px rgba(0,0,0,0.65);
+  border: 1px solid rgba(255,255,255,0.4);
+}
+.world-prize-row {
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: #ffe399;
+}
+.world-btn-row {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+}
+
+/* ---------- Skins & Avatars Shop Modal ---------- */
+.shop-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+.shop-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 12px 8px;
+  border-radius: 12px;
+  background: var(--surface-inset);
+  border: 1.5px solid var(--border-subtle);
+  text-align: center;
+}
+.shop-card.active {
+  border-color: #ffe28c;
+  background: rgba(242, 204, 118, 0.16);
+}
+.shop-puck-preview {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.shop-puck-preview i {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 2px solid rgba(255,255,255,0.55);
+  box-shadow: 0 3px 6px rgba(0,0,0,0.45);
+}
+.shop-avatar-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+.shop-avatar-btn {
+  height: 58px;
+  border-radius: 14px;
+  border: 1.5px solid var(--border-subtle);
+  background: var(--surface-inset);
+  font-size: 1.65rem;
+  display: grid;
+  place-items: center;
+}
+.shop-avatar-btn.active {
+  border-color: #ffe28c;
+  background: rgba(242, 204, 118, 0.22);
+}
+
+/* ---------- Single-Row Ultra-Compact Mobile Topbar (<= 640px) ---------- */
+@media (max-width: 640px) {
+  .topbar {
+    flex-wrap: nowrap;
+    padding: 5px 6px;
+    gap: 4px;
+  }
+  .brand-mark, .brand-text h1, .brand-sub, .btn-desktop-only, #netStatusChip { display: none; }
+  .topbar-actions {
+    width: auto;
+    flex-wrap: nowrap;
+    justify-content: flex-end;
+    gap: 3px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .topbar-actions::-webkit-scrollbar { display: none; }
+  .topbar-actions .btn { padding: 5px 7px; font-size: 0.78rem; flex-shrink: 0; }
+  .tb-lbl { display: none; }
+  .tb-apk-ico { display: inline; }
+  .avatar-frame-wrap { width: 38px; height: 38px; }
+  .royal-avatar { width: 28px; height: 28px; font-size: 0.9rem; }
+  .prize-stack-hero { padding: 2px 9px; font-size: 0.78rem; }
+  .world-grid { grid-template-columns: 1fr 1fr; gap: 7px; }
+  .world-svg-wrap { height: 58px; }
+  .hex-tile { width: 38px; height: 38px; }
+  .hex-coin { width: 20px; height: 20px; }
+  .home-logo-title { font-size: 1.68rem; }
+  .home-mode-card { padding: 11px 8px; }
+  .shop-avatar-grid { grid-template-columns: repeat(4, 1fr); }
+}
+@media (max-width: 390px) {
+  .world-grid { grid-template-columns: 1fr; }
+}
+
+
 
 

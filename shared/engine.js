@@ -80,23 +80,41 @@
     {
       id: 'mumbai',
       name: 'Mumbai Club',
-      subtitle: 'Rosewood & Ivory',
-      frameOuter: '#3e2115',
-      frameMid: '#5a311e',
-      frameInner: '#29140c',
-      deckLight: '#f1dfc0',
-      deckDark: '#e1c596',
+      subtitle: 'India · Rosewood & Teal',
+      country: 'INDIA',
+      landmark: 'india',
+      entryFee: 1000,
+      prizePool: 2000,
+      worldTour: true,
+      bumperColor: '#f27824',
+      tableBgTop: '#0e4c45',
+      tableBgBot: '#062420',
+      bannerGrad: 'linear-gradient(90deg,#169c46,#54d432)',
+      frameOuter: '#4a2614',
+      frameMid: '#723d1e',
+      frameInner: '#2e160a',
+      deckLight: '#f3ddbc',
+      deckDark: '#e2bd89',
       lineColor: '#3a2216',
-      accentColor: '#b63529',
-      starColor: '#c08e35',
-      brassColor: '#d9b15f',
-      pocketColor: '#140c08',
-      backdrop: '#1f1611'
+      accentColor: '#c93a2b',
+      starColor: '#c99335',
+      brassColor: '#ebb954',
+      pocketColor: '#0e0906',
+      backdrop: '#0a332e'
     },
     {
       id: 'delhi',
       name: 'Delhi Royal',
       subtitle: 'Teak & Emerald',
+      country: 'DELHI',
+      landmark: 'india',
+      entryFee: 2500,
+      prizePool: 5000,
+      worldTour: false,
+      bumperColor: '#d9a441',
+      tableBgTop: '#0f4739',
+      tableBgBot: '#07221b',
+      bannerGrad: 'linear-gradient(90deg,#1f7a53,#36b078)',
       frameOuter: '#2d1c12',
       frameMid: '#4c301c',
       frameInner: '#1e120a',
@@ -113,6 +131,15 @@
       id: 'jaipur',
       name: 'Jaipur Palace',
       subtitle: 'Sandstone & Brass',
+      country: 'JAIPUR',
+      landmark: 'india',
+      entryFee: 5000,
+      prizePool: 10000,
+      worldTour: false,
+      bumperColor: '#e86f34',
+      tableBgTop: '#4a1d24',
+      tableBgBot: '#1f0b0f',
+      bannerGrad: 'linear-gradient(90deg,#b83a28,#e8872c)',
       frameOuter: '#4c2419',
       frameMid: '#6f3626',
       frameInner: '#31150e',
@@ -128,36 +155,156 @@
     {
       id: 'dubai',
       name: 'Dubai Lounge',
-      subtitle: 'Walnut & Gold',
+      subtitle: 'Dubai · Walnut & Gold',
+      country: 'DUBAI',
+      landmark: 'dubai',
+      entryFee: 5000,
+      prizePool: 10000,
+      worldTour: true,
+      bumperColor: '#e8b339',
+      tableBgTop: '#2f194b',
+      tableBgBot: '#140826',
+      bannerGrad: 'linear-gradient(90deg,#5d32c9,#a44bff)',
       frameOuter: '#221813',
-      frameMid: '#3a2920',
+      frameMid: '#433024',
       frameInner: '#140e0a',
-      deckLight: '#ead9bd',
-      deckDark: '#d2b78d',
+      deckLight: '#eedcb8',
+      deckDark: '#d6b889',
       lineColor: '#2c211a',
-      accentColor: '#a67b2e',
-      starColor: '#d5a43e',
-      brassColor: '#f0ca72',
+      accentColor: '#b07e28',
+      starColor: '#e0ad3e',
+      brassColor: '#f5cf70',
       pocketColor: '#0e0b09',
-      backdrop: '#16120f'
+      backdrop: '#1f1034'
     },
     {
       id: 'london',
       name: 'London Parlour',
-      subtitle: 'Mahogany & Slate',
+      subtitle: 'London · Mahogany & Crimson',
+      country: 'LONDON',
+      landmark: 'london',
+      entryFee: 10000,
+      prizePool: 20000,
+      worldTour: true,
+      bumperColor: '#e53935',
+      tableBgTop: '#163252',
+      tableBgBot: '#091626',
+      bannerGrad: 'linear-gradient(90deg,#1a68c7,#c72638)',
       frameOuter: '#351c1a',
-      frameMid: '#522c28',
+      frameMid: '#59302c',
       frameInner: '#21100f',
-      deckLight: '#eae2d6',
-      deckDark: '#d4c8b6',
-      lineColor: '#253138',
-      accentColor: '#8d2b2b',
-      starColor: '#b99344',
-      brassColor: '#d8b66c',
+      deckLight: '#ebe2d4',
+      deckDark: '#d6c7b2',
+      lineColor: '#23313b',
+      accentColor: '#9e262b',
+      starColor: '#c99b3c',
+      brassColor: '#e4c06d',
       pocketColor: '#0f1214',
-      backdrop: '#161a1d'
+      backdrop: '#102138'
+    },
+    {
+      id: 'egypt',
+      name: 'Cairo Sands',
+      subtitle: 'Egypt · Amber & Pharaoh Gold',
+      country: 'EGYPT',
+      landmark: 'egypt',
+      entryFee: 15000,
+      prizePool: 30000,
+      worldTour: true,
+      bumperColor: '#f0b12e',
+      tableBgTop: '#473014',
+      tableBgBot: '#1d1206',
+      bannerGrad: 'linear-gradient(90deg,#a66c1a,#e8be43)',
+      frameOuter: '#3d2610',
+      frameMid: '#63401c',
+      frameInner: '#241508',
+      deckLight: '#f6e3be',
+      deckDark: '#e3c38c',
+      lineColor: '#4c3214',
+      accentColor: '#c47b1d',
+      starColor: '#d99e28',
+      brassColor: '#f4ca5c',
+      pocketColor: '#140c04',
+      backdrop: '#2e1e0b'
+    },
+    {
+      id: 'singapore',
+      name: 'Singapore Marina',
+      subtitle: 'Singapore · Honey Wood & Cyan',
+      country: 'SINGAPORE',
+      landmark: 'singapore',
+      entryFee: 20000,
+      prizePool: 40000,
+      worldTour: true,
+      bumperColor: '#f27824',
+      tableBgTop: '#0d4f49',
+      tableBgBot: '#052220',
+      bannerGrad: 'linear-gradient(90deg,#088296,#26d1c6)',
+      frameOuter: '#542c16',
+      frameMid: '#8a4c24',
+      frameInner: '#361a0b',
+      deckLight: '#f2d9b4',
+      deckDark: '#dfa972',
+      lineColor: '#235e46',
+      accentColor: '#187d5b',
+      starColor: '#d49a2a',
+      brassColor: '#f0bf52',
+      pocketColor: '#0c0806',
+      backdrop: '#093430'
+    },
+    {
+      id: 'france',
+      name: 'Paris Royale',
+      subtitle: 'France · Sapphire & Ivory',
+      country: 'FRANCE',
+      landmark: 'france',
+      entryFee: 35000,
+      prizePool: 70000,
+      worldTour: true,
+      bumperColor: '#26a6c9',
+      tableBgTop: '#16354d',
+      tableBgBot: '#091826',
+      bannerGrad: 'linear-gradient(90deg,#128599,#38c6a8)',
+      frameOuter: '#2d2028',
+      frameMid: '#4c3644',
+      frameInner: '#1b1118',
+      deckLight: '#f3ece4',
+      deckDark: '#ddd0c2',
+      lineColor: '#27354a',
+      accentColor: '#2d7fb8',
+      starColor: '#d1a345',
+      brassColor: '#e8c46e',
+      pocketColor: '#0c0d14',
+      backdrop: '#102436'
+    },
+    {
+      id: 'usa',
+      name: 'New York Grand',
+      subtitle: 'USA · Obsidian & Neon Red',
+      country: 'USA',
+      landmark: 'usa',
+      entryFee: 50000,
+      prizePool: 100000,
+      worldTour: true,
+      bumperColor: '#ff5252',
+      tableBgTop: '#3e1824',
+      tableBgBot: '#18080e',
+      bannerGrad: 'linear-gradient(90deg,#b82222,#2453b8)',
+      frameOuter: '#1c1921',
+      frameMid: '#373042',
+      frameInner: '#100d14',
+      deckLight: '#efe3d4',
+      deckDark: '#d6c1a7',
+      lineColor: '#1e2736',
+      accentColor: '#c92c34',
+      starColor: '#dfa93a',
+      brassColor: '#f4ca62',
+      pocketColor: '#09090d',
+      backdrop: '#260d16'
     }
   ];
+
+  const WORLD_TOUR_IDS = ['mumbai', 'dubai', 'london', 'egypt', 'singapore', 'france', 'usa'];
 
   const ARENA_MAP = Object.create(null);
   for (const a of ARENAS) ARENA_MAP[a.id] = a;
@@ -171,6 +318,15 @@
       ring: '#9e6b21',
       glyph: '#b83227',
       shine: '#fffaf0'
+    },
+    {
+      id: 'violet',
+      name: 'Royal Mandala',
+      body: '#f7f1ff',
+      rim: '#5b2d99',
+      ring: '#d8a93f',
+      glyph: '#3d1c6e',
+      shine: '#ffffff'
     },
     {
       id: 'emerald',
@@ -213,6 +369,78 @@
   const STRIKER_SKIN_MAP = Object.create(null);
   for (const s of STRIKER_SKINS) STRIKER_SKIN_MAP[s.id] = s;
 
+  const PUCK_SKINS = [
+    {
+      id: 'classic',
+      name: 'Classic Wood',
+      swatchWhite: '#f0ddc2',
+      swatchBlack: '#2b241f',
+      swatchQueen: '#c8261e',
+      whiteSide: ['#9a7e57', '#e3ceb0', '#fff9ee', '#c8ac82', '#7a603e'],
+      whiteTop: ['#fffdf7', '#eddac0', '#c5a474'],
+      whiteRing: 'rgba(155, 118, 68, 0.45)',
+      blackSide: ['#0a0807', '#4c433e', '#191412', '#594e46', '#090706'],
+      blackTop: ['#5a5049', '#26201c', '#120e0b'],
+      blackRing: 'rgba(218, 194, 152, 0.28)',
+      queenSide: ['#4c0b09', '#c92e25', '#f05f52', '#991b14', '#3d0806'],
+      queenTop: ['#ff6d5d', '#b8241d', '#6f110d'],
+      queenRing: 'rgba(255, 214, 130, 0.72)'
+    },
+    {
+      id: 'ocean',
+      name: 'Ocean Blue',
+      swatchWhite: '#f7ece2',
+      swatchBlack: '#1e88e5',
+      swatchQueen: '#e91e63',
+      whiteSide: ['#9f8062', '#e8d0ba', '#fff9f2', '#caa989', '#7d5f43'],
+      whiteTop: ['#fffdfb', '#f0dac6', '#cba37d'],
+      whiteRing: 'rgba(160, 115, 76, 0.45)',
+      blackSide: ['#06244f', '#1e88e5', '#6bc1ff', '#1565c0', '#051d3d'],
+      blackTop: ['#64b5f6', '#1976d2', '#0d47a1'],
+      blackRing: 'rgba(215, 240, 255, 0.65)',
+      queenSide: ['#6b0b34', '#e91e63', '#ff7fb0', '#b8124d', '#540828'],
+      queenTop: ['#ff75a8', '#e91e63', '#8c0f3c'],
+      queenRing: 'rgba(255, 224, 160, 0.8)'
+    },
+    {
+      id: 'emerald',
+      name: 'Emerald Glow',
+      swatchWhite: '#f4eee3',
+      swatchBlack: '#26b84e',
+      swatchQueen: '#e91e83',
+      whiteSide: ['#9a8872', '#e5dac8', '#fffdf8', '#c6b397', '#7b6851'],
+      whiteTop: ['#ffffff', '#ece3d3', '#c8b391'],
+      whiteRing: 'rgba(150, 120, 82, 0.42)',
+      blackSide: ['#063814', '#26b84e', '#7af295', '#158f36', '#04260e'],
+      blackTop: ['#72e88c', '#20ab46', '#0d6e29'],
+      blackRing: 'rgba(215, 255, 224, 0.65)',
+      queenSide: ['#630936', '#e91e83', '#ff80be', '#ad105e', '#470626'],
+      queenTop: ['#ff70b8', '#d81b76', '#7a0c42'],
+      queenRing: 'rgba(255, 226, 150, 0.8)'
+    },
+    {
+      id: 'ruby',
+      name: 'Royal Ruby',
+      swatchWhite: '#ffeed1',
+      swatchBlack: '#302926',
+      swatchQueen: '#d32f2f',
+      whiteSide: ['#9e7c3e', '#ebd199', '#fff7e0', '#cfa85c', '#7c5d26'],
+      whiteTop: ['#fffaf0', '#f4dc9d', '#c99b44'],
+      whiteRing: 'rgba(145, 102, 26, 0.48)',
+      blackSide: ['#110d0b', '#524339', '#241c18', '#5e4b3d', '#0b0807'],
+      blackTop: ['#665448', '#2c231e', '#140f0c'],
+      blackRing: 'rgba(245, 204, 108, 0.55)',
+      queenSide: ['#590808', '#d32f2f', '#ff7961', '#9a0007', '#3f0505'],
+      queenTop: ['#ff6e61', '#c62828', '#750d0d'],
+      queenRing: 'rgba(255, 220, 125, 0.82)'
+    }
+  ];
+
+  const PUCK_SKIN_MAP = Object.create(null);
+  for (const ps of PUCK_SKINS) PUCK_SKIN_MAP[ps.id] = ps;
+
+  const AVATARS = ['👑', '🐯', '🦅', '🪷', '💎', '⚔️', '⭐', '🏆'];
+
   function round3(n) {
     return Math.round(n * 1000) / 1000;
   }
@@ -227,6 +455,10 @@
 
   function getStrikerSkin(id) {
     return STRIKER_SKIN_MAP[id] || STRIKER_SKINS[0];
+  }
+
+  function getPuckSkin(id) {
+    return PUCK_SKIN_MAP[id] || PUCK_SKINS[0];
   }
 
   function buildRackPieces(ruleMode) {
@@ -668,6 +900,35 @@
     }
 
     resolveTurn() {
+      if (this.isPractice) {
+        this.turn = 0;
+        this.phase = 'aim';
+        this.striker.state = 'active';
+        this.striker.vx = 0;
+        this.striker.vz = 0;
+        this.striker.z = BASELINE_Z;
+        this.striker.x = this.findClearBaselineX(0, 0);
+        const eventsCopy = {
+          white: this.turnEvents.white,
+          black: this.turnEvents.black,
+          queen: this.turnEvents.queen,
+          queenX2: this.turnEvents.queenX2,
+          foul: this.turnEvents.foul,
+          pocketedAny: this.turnEvents.pocketedAny
+        };
+        this.turnEvents = this._emptyTurnEvents();
+        return {
+          shooter: 0,
+          keepTurn: true,
+          nextTurn: 0,
+          outcome: eventsCopy.foul ? 'practice_foul' : (eventsCopy.pocketedAny > 0 ? 'scored' : 'practice'),
+          streak: 0,
+          events: eventsCopy,
+          winner: null,
+          phase: 'aim'
+        };
+      }
+
       const shooter = this.turn;
       const ev = this.turnEvents;
       const ownKind = shooter === 0 ? 'white' : 'black';
@@ -1323,6 +1584,52 @@
     return m;
   }
 
+  function createPracticeMatch(arenaId) {
+    const m = new CarromMatch({
+      ruleMode: 'classic',
+      arenaId: arenaId || 'mumbai',
+      x2Pocket: -1,
+      startTurn: 0
+    });
+    m.isPractice = true;
+    for (let i = 0; i < m.pieces.length; i++) {
+      const p = m.pieces[i];
+      if (p.kind !== 'striker') {
+        p.state = 'pocketed';
+        p.vx = 0;
+        p.vz = 0;
+      }
+    }
+    const whitePool = m.pieces.filter((p) => p.kind === 'white');
+    const blackPool = m.pieces.filter((p) => p.kind === 'black');
+    const queenPiece = m.pieces.find((p) => p.kind === 'queen') || null;
+    const starter = [
+      { kind: 'queen', x: 0, z: 0 },
+      { kind: 'white', x: -1.65, z: -1.45 },
+      { kind: 'white', x: 1.85, z: -1.35 },
+      { kind: 'white', x: 0.25, z: -2.5 },
+      { kind: 'black', x: -2.15, z: 0.35 },
+      { kind: 'black', x: 2.1, z: 0.55 },
+      { kind: 'black', x: -0.95, z: -2.1 }
+    ];
+    let wi = 0, bi = 0;
+    for (const s of starter) {
+      if (s.kind === 'queen' && queenPiece) {
+        queenPiece.state = 'active'; queenPiece.x = s.x; queenPiece.z = s.z;
+      } else if (s.kind === 'white' && wi < whitePool.length) {
+        whitePool[wi].state = 'active'; whitePool[wi].x = s.x; whitePool[wi].z = s.z; wi++;
+      } else if (s.kind === 'black' && bi < blackPool.length) {
+        blackPool[bi].state = 'active'; blackPool[bi].x = s.x; blackPool[bi].z = s.z; bi++;
+      }
+    }
+    m.queen = queenPiece;
+    m.queenState = queenPiece ? 'board' : 'none';
+    m.striker.state = 'active';
+    m.striker.x = 0;
+    m.striker.z = BASELINE_Z;
+    return m;
+  }
+
   return {
     FIXED_DT,
     SUBSTEPS,
@@ -1343,15 +1650,20 @@
     FREESTYLE_TARGET,
     MATCH_FORMATS,
     ARENAS,
+    WORLD_TOUR_IDS,
     STRIKER_SKINS,
+    PUCK_SKINS,
+    AVATARS,
     TOURNAMENT_ROUNDS,
     TRICK_SHOTS,
     getArena,
     getStrikerSkin,
+    getPuckSkin,
     getMatchFormat,
     normalizeShotTimes,
     CarromMatch,
     createTrickShotMatch,
+    createPracticeMatch,
     computeAimPreview,
     computeAIShot
   };

@@ -13,7 +13,7 @@
   const AudioFX = window.CarromAudio;
   const QR = window.CarromQR;
 
-  const APK_RELEASE_URL = 'https://github.com/rakeshadsul04-cyber/carrom-king-online/raw/v1.3.0/releases/carrom-king-v1.3.apk';
+  const APK_RELEASE_URL = 'https://github.com/rakeshadsul04-cyber/carrom-king-online/raw/v1.4.0/releases/carrom-king-v1.4.apk';
 
   const CANVAS_SIZE = 900;
   const HALF_CANVAS = CANVAS_SIZE / 2;
@@ -58,10 +58,12 @@
   let prefs = {
     name: 'Champion',
     player2Name: 'Player 2',
+    avatar: 0,
     ruleMode: 'classic',
     arenaId: 'mumbai',
     aiDiff: 'pro',
     strikerSkin: 'filigree',
+    puckSkin: 'classic',
     lanServerUrl: '',
     view3D: true,
     bankAim: true,
@@ -78,6 +80,8 @@
   if (typeof prefs.view3D !== 'boolean') prefs.view3D = true;
   if (typeof prefs.bankAim !== 'boolean') prefs.bankAim = true;
   if (typeof prefs.player2Name !== 'string' || !prefs.player2Name.trim()) prefs.player2Name = 'Player 2';
+  if (!Number.isInteger(prefs.avatar) || prefs.avatar < 0 || prefs.avatar >= (Engine.AVATARS ? Engine.AVATARS.length : 8)) prefs.avatar = 0;
+  prefs.puckSkin = Engine.getPuckSkin ? Engine.getPuckSkin(prefs.puckSkin).id : 'classic';
   if (prefs.matchFormat === '4game') prefs.matchFormat = '3game';
   if (prefs.matchFormat === '6game') prefs.matchFormat = '5game';
   prefs.matchFormat = Engine.getMatchFormat(prefs.matchFormat).id;
@@ -88,18 +92,30 @@
     try { localStorage.setItem(STORAGE_PREFS, JSON.stringify(prefs)); } catch (_) {}
   }
 
-  let progress = { cupsWon: 0, matchesWon: 0, challengeStars: {} };
+  let progress = { cupsWon: 0, matchesWon: 0, coins: 25000, challengeStars: {} };
   try {
     const sp = JSON.parse(localStorage.getItem(STORAGE_PROGRESS) || '{}');
     if (sp && typeof sp === 'object') {
       progress.cupsWon = Number(sp.cupsWon) || 0;
       progress.matchesWon = Number(sp.matchesWon) || 0;
+      progress.coins = Number.isFinite(Number(sp.coins)) ? Math.max(0, Number(sp.coins)) : 25000;
       progress.challengeStars = (sp.challengeStars && typeof sp.challengeStars === 'object') ? sp.challengeStars : {};
     }
   } catch (_) {}
 
   function saveProgress() {
     try { localStorage.setItem(STORAGE_PROGRESS, JSON.stringify(progress)); } catch (_) {}
+  }
+
+  function applyThemeVars() {
+    const arena = Engine.getArena(match ? match.arenaId : prefs.arenaId);
+    const skin = Engine.getStrikerSkin(prefs.strikerSkin);
+    const rootStyle = document.documentElement.style;
+    if (arena.tableBgTop) rootStyle.setProperty('--table-bg-top', arena.tableBgTop);
+    if (arena.tableBgBot) rootStyle.setProperty('--table-bg-bot', arena.tableBgBot);
+    rootStyle.setProperty('--thumb-body', skin.body);
+    rootStyle.setProperty('--thumb-rim', skin.rim);
+    rootStyle.setProperty('--thumb-glyph', skin.glyph);
   }
 
   function getTotalChallengeStars() {
@@ -115,19 +131,19 @@
   let activeChallengeId = null;
   let match = new Engine.CarromMatch({ ruleMode: prefs.ruleMode, arenaId: prefs.arenaId, x2Pocket: 1 });
   let players = [
-    { name: prefs.name || 'Champion', strikerSkin: prefs.strikerSkin, avatar: 0 },
+    { name: prefs.name || 'Champion', strikerSkin: prefs.strikerSkin, avatar: prefs.avatar },
     { name: 'AI Pro', strikerSkin: 'obsidian', avatar: 1 }
   ];
   let mySeat = 0;
   let flipView = false;
   let roomCode = null;
   let activeOtp = null;
-  let activePrize = 2000;
+  let activePrize = Engine.getArena(prefs.arenaId).prizePool || 2000;
   let reconnectToken = null;
   let watchCount = 0;
   let rttMs = null;
 
-  // Gameplay v1.1 / v1.2 states
+  // Gameplay v1.1 / v1.2 / v1.4 states
   let powerCharges = 1;
   let powerArmed = false;
   let undoStack = null; // pre-shot snapshot in solo offline modes
@@ -149,6 +165,9 @@
   let nextBoardLocalTimer = null;
   let lockedAim = null; // { dx, dz, power }
   let activeShareTab = 'apk'; // 'apk' | 'room'
+  let activeShopTab = 'strikers'; // 'strikers' | 'pucks' | 'avatars'
+  let practiceTool = null; // 'white' | 'black' | 'queen' | null
+  let draggingCoin = null;
   let pendingDeepJoin = null;
   let pendingDeepOtp = null;
 
@@ -260,7 +279,7 @@
     if (match.phase !== 'aim') return false;
     if (mode === 'spectator') return false;
     if (mode === 'online') return match.turn === mySeat;
-    if (mode === 'ai' || mode === 'challenge') return match.turn === 0;
+    if (mode === 'ai' || mode === 'challenge' || mode === 'practice') return match.turn === 0;
     return true;
   }
 
@@ -398,6 +417,13 @@
     sheen.addColorStop(0.68, 'rgba(255, 252, 240, 0.14)');
     sheen.addColorStop(1, 'rgba(255, 252, 240, 0.0)');
     g.fillStyle = sheen;
+    g.fillRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
+    const spotC = projectWorld(0, 0, -0.35);
+    const spotG = g.createRadialGradient(spotC.x, spotC.y, 40, spotC.x, spotC.y, 420);
+    spotG.addColorStop(0, 'rgba(255, 248, 224, 0.16)');
+    spotG.addColorStop(0.55, 'rgba(255, 240, 200, 0.04)');
+    spotG.addColorStop(1, 'rgba(18, 8, 3, 0.22)');
+    g.fillStyle = spotG;
     g.fillRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
     g.restore();
 
@@ -564,22 +590,48 @@
     polyPath(g, innerTopPts);
     g.stroke();
 
-    // Brass corner L-brackets on top face
-    const bl = 1.25;
+    // Carrom King 3D glossy corner bumpers wrapping outer corners
+    const bl = 1.42;
+    const bw = 0.24;
+    const bumperCol = arena.bumperColor || arena.brassColor;
     const drawCornerBrass = (sx, sz) => {
+      if (prefs.view3D && sz > 0) {
+        const bSkirt = [
+          projectWorld(sx * (O + 0.04), railH + 0.02, sz * (O + 0.04)),
+          projectWorld(sx * (O - bl), railH + 0.02, sz * (O + 0.04)),
+          projectWorld(sx * (O - bl), skirtH, sz * (O + 0.04)),
+          projectWorld(sx * (O + 0.04), skirtH, sz * (O + 0.04))
+        ];
+        polyPath(g, bSkirt);
+        g.fillStyle = bumperCol;
+        g.fill();
+        g.fillStyle = 'rgba(0,0,0,0.28)';
+        g.fill();
+      }
       const pts = [
-        projectWorld(sx * O, railH + 0.01, sz * O),
-        projectWorld(sx * (O - bl), railH + 0.01, sz * O),
-        projectWorld(sx * (O - bl), railH + 0.01, sz * (O - 0.16)),
-        projectWorld(sx * (O - 0.16), railH + 0.01, sz * (O - 0.16)),
-        projectWorld(sx * (O - 0.16), railH + 0.01, sz * (O - bl)),
-        projectWorld(sx * O, railH + 0.01, sz * (O - bl))
+        projectWorld(sx * (O + 0.04), railH + 0.025, sz * (O + 0.04)),
+        projectWorld(sx * (O - bl), railH + 0.025, sz * (O + 0.04)),
+        projectWorld(sx * (O - bl), railH + 0.025, sz * (O - bw)),
+        projectWorld(sx * (O - bw), railH + 0.025, sz * (O - bw)),
+        projectWorld(sx * (O - bw), railH + 0.025, sz * (O - bl)),
+        projectWorld(sx * (O + 0.04), railH + 0.025, sz * (O - bl))
       ];
       polyPath(g, pts);
-      g.fillStyle = arena.brassColor;
+      g.fillStyle = bumperCol;
       g.fill();
-      g.strokeStyle = 'rgba(60, 35, 8, 0.65)';
-      g.lineWidth = 1;
+      g.strokeStyle = arena.brassColor;
+      g.lineWidth = 2;
+      g.stroke();
+
+      // Specular bevel highlight strip
+      const hiPts = [
+        projectWorld(sx * (O - 0.08), railH + 0.032, sz * (O - 0.08)),
+        projectWorld(sx * (O - bl + 0.16), railH + 0.032, sz * (O - 0.08)),
+        projectWorld(sx * (O - 0.08), railH + 0.032, sz * (O - bl + 0.16))
+      ];
+      polyPath(g, hiPts);
+      g.strokeStyle = 'rgba(255, 250, 230, 0.55)';
+      g.lineWidth = 1.6;
       g.stroke();
     };
     drawCornerBrass(-1, -1);
@@ -719,6 +771,7 @@
     const sc = scaleFactor || 1;
     const h = prefs.view3D ? (0.27 * sc) : (0.04 * sc);
     const g = computePieceEllipse(wx, wz, worldR * sc, h);
+    const ps = Engine.getPuckSkin ? Engine.getPuckSkin(prefs.puckSkin) : null;
 
     ctx.save();
     // Ambient contact shadow on board deck
@@ -730,25 +783,16 @@
     // Extruded glossy cylindrical side skirt
     if (prefs.view3D && g.base.y > g.top.y) {
       const sideGrad = ctx.createLinearGradient(g.base.x - g.rxBase, g.base.y, g.base.x + g.rxBase, g.base.y);
-      if (kind === 'white') {
-        sideGrad.addColorStop(0, '#9a7e57');
-        sideGrad.addColorStop(0.28, '#e3ceb0');
-        sideGrad.addColorStop(0.55, '#fff9ee');
-        sideGrad.addColorStop(0.82, '#c8ac82');
-        sideGrad.addColorStop(1, '#7a603e');
-      } else if (kind === 'black') {
-        sideGrad.addColorStop(0, '#0a0807');
-        sideGrad.addColorStop(0.25, '#4c433e');
-        sideGrad.addColorStop(0.45, '#191412');
-        sideGrad.addColorStop(0.75, '#594e46');
-        sideGrad.addColorStop(1, '#090706');
-      } else {
-        sideGrad.addColorStop(0, '#4c0b09');
-        sideGrad.addColorStop(0.28, '#c92e25');
-        sideGrad.addColorStop(0.52, '#f05f52');
-        sideGrad.addColorStop(0.82, '#991b14');
-        sideGrad.addColorStop(1, '#3d0806');
-      }
+      const stops = ps
+        ? (kind === 'white' ? ps.whiteSide : (kind === 'black' ? ps.blackSide : ps.queenSide))
+        : (kind === 'white'
+          ? ['#9a7e57', '#e3ceb0', '#fff9ee', '#c8ac82', '#7a603e']
+          : (kind === 'black' ? ['#0a0807', '#4c433e', '#191412', '#594e46', '#090706'] : ['#4c0b09', '#c92e25', '#f05f52', '#991b14', '#3d0806']));
+      sideGrad.addColorStop(0, stops[0]);
+      sideGrad.addColorStop(0.28, stops[1]);
+      sideGrad.addColorStop(0.54, stops[2]);
+      sideGrad.addColorStop(0.82, stops[3]);
+      sideGrad.addColorStop(1, stops[4]);
       ctx.beginPath();
       ctx.ellipse(g.top.x, g.top.y, g.rxTop, g.ryTop, 0, Math.PI, 0, true);
       ctx.lineTo(g.base.x + g.rxBase, g.base.y);
@@ -761,29 +805,24 @@
       ctx.beginPath();
       const midY = (g.top.y + g.base.y) * 0.5;
       ctx.ellipse(g.base.x, midY, g.rxBase * 0.99, g.ryBase * 0.99, 0, 0, Math.PI, false);
-      ctx.strokeStyle = kind === 'white' ? 'rgba(130, 96, 52, 0.35)' : 'rgba(255, 255, 255, 0.16)';
+      ctx.strokeStyle = kind === 'white' ? 'rgba(130, 96, 52, 0.35)' : 'rgba(255, 255, 255, 0.22)';
       ctx.lineWidth = 1;
       ctx.stroke();
     }
 
-    // Top face rim & recessed dish (chunky glossy look from photos!)
+    // Top face rim & recessed dish (chunky glossy look!)
     const topGrad = ctx.createRadialGradient(
       g.top.x - g.rxTop * 0.28, g.top.y - g.ryTop * 0.32, g.rxTop * 0.08,
       g.top.x, g.top.y, g.rxTop * 1.05
     );
-    if (kind === 'white') {
-      topGrad.addColorStop(0, '#fffdf7');
-      topGrad.addColorStop(0.68, '#eddac0');
-      topGrad.addColorStop(1, '#c5a474');
-    } else if (kind === 'black') {
-      topGrad.addColorStop(0, '#5a5049');
-      topGrad.addColorStop(0.5, '#26201c');
-      topGrad.addColorStop(1, '#120e0b');
-    } else {
-      topGrad.addColorStop(0, '#ff6d5d');
-      topGrad.addColorStop(0.55, '#b8241d');
-      topGrad.addColorStop(1, '#6f110d');
-    }
+    const tStops = ps
+      ? (kind === 'white' ? ps.whiteTop : (kind === 'black' ? ps.blackTop : ps.queenTop))
+      : (kind === 'white'
+        ? ['#fffdf7', '#eddac0', '#c5a474']
+        : (kind === 'black' ? ['#5a5049', '#26201c', '#120e0b'] : ['#ff6d5d', '#b8241d', '#6f110d']));
+    topGrad.addColorStop(0, tStops[0]);
+    topGrad.addColorStop(0.62, tStops[1]);
+    topGrad.addColorStop(1, tStops[2]);
 
     ctx.beginPath();
     ctx.ellipse(g.top.x, g.top.y, g.rxTop, g.ryTop, 0, 0, Math.PI * 2);
@@ -791,9 +830,11 @@
     ctx.fill();
 
     // Recessed inner bevel rings
-    ctx.strokeStyle = kind === 'white'
-      ? 'rgba(155, 118, 68, 0.45)'
-      : (kind === 'black' ? 'rgba(218, 194, 152, 0.28)' : 'rgba(255, 214, 130, 0.72)');
+    ctx.strokeStyle = ps
+      ? (kind === 'white' ? ps.whiteRing : (kind === 'black' ? ps.blackRing : ps.queenRing))
+      : (kind === 'white'
+        ? 'rgba(155, 118, 68, 0.45)'
+        : (kind === 'black' ? 'rgba(218, 194, 152, 0.28)' : 'rgba(255, 214, 130, 0.72)'));
     ctx.lineWidth = Math.max(1.2, g.rxTop * 0.075);
     ctx.beginPath();
     ctx.ellipse(g.top.x, g.top.y, g.rxTop * 0.76, g.ryTop * 0.76, 0, 0, Math.PI * 2);
@@ -1030,14 +1071,24 @@
 
     if (preview) {
       const hPos = projectWorld(preview.hitX, 0.04, preview.hitZ);
-      ctx.setLineDash([8, 8]);
-      ctx.lineWidth = isRemote ? 2.2 : 3.2;
-      ctx.strokeStyle = isRemote ? 'rgba(255, 152, 142, 0.55)' : 'rgba(255, 138, 128, 0.94)';
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.setLineDash([2, 13]);
+      ctx.lineWidth = isRemote ? 3.2 : 5.2;
+      ctx.strokeStyle = 'rgba(40, 18, 12, 0.35)';
       ctx.beginPath();
-      ctx.moveTo(sTop.x, sTop.y);
+      ctx.moveTo(fTip.x, fTip.y);
+      ctx.lineTo(hPos.x, hPos.y);
+      ctx.stroke();
+
+      ctx.lineWidth = isRemote ? 2.4 : 4;
+      ctx.strokeStyle = isRemote ? 'rgba(255, 245, 238, 0.65)' : 'rgba(255, 255, 255, 0.96)';
+      ctx.beginPath();
+      ctx.moveTo(fTip.x, fTip.y);
       ctx.lineTo(hPos.x, hPos.y);
       ctx.stroke();
       ctx.setLineDash([]);
+      ctx.restore();
 
       // Target crosshair ring (light red)
       worldCirclePath(ctx, preview.hitX, preview.hitZ, match.striker.r, 28, 0.03);
@@ -1223,7 +1274,7 @@
     }
 
     // Local physics simulation
-    if ((mode === 'ai' || mode === 'local' || mode === 'challenge') && match.phase === 'simulating') {
+    if ((mode === 'ai' || mode === 'local' || mode === 'challenge' || mode === 'practice') && match.phase === 'simulating') {
       accumulator += Math.min(dt, 0.05);
       while (accumulator >= Engine.FIXED_DT && match.phase === 'simulating') {
         accumulator -= Engine.FIXED_DT;
@@ -1416,6 +1467,45 @@
     const dStriker = Math.hypot(cp.x - sPos.x, cp.y - sPos.y);
     const wp = cToW(cp.x, cp.y);
 
+    // Practice Mode: place selected Hex coin OR drag any active coin on board
+    if (mode === 'practice' && match.phase === 'aim') {
+      if (practiceTool && Math.abs(wp.x) < 4.35 && Math.abs(wp.z) < 4.35) {
+        const piece = match.pieces.find((p) => p.kind === practiceTool && p.state === 'pocketed');
+        if (!piece) {
+          showToast(`No more ${practiceTool} coins in tray!`);
+        } else {
+          piece.state = 'active';
+          piece.vx = 0; piece.vz = 0;
+          piece.x = Math.max(-4.3, Math.min(4.3, wp.x));
+          piece.z = Math.max(-4.3, Math.min(4.3, wp.z));
+          AudioFX.playSlideTick();
+          haptic(12);
+          updatePracticeCounts();
+        }
+        ev.preventDefault();
+        return;
+      }
+      if (dStriker > 72) {
+        let hitCoin = null;
+        let bestD = 44;
+        for (let i = 0; i < match.pieces.length; i++) {
+          const p = match.pieces[i];
+          if (p.kind === 'striker' || p.state !== 'active') continue;
+          const pp = projectWorld(p.x, 0.12, p.z);
+          const dd = Math.hypot(cp.x - pp.x, cp.y - pp.y);
+          if (dd < bestD) { bestD = dd; hitCoin = p; }
+        }
+        if (hitCoin) {
+          draggingCoin = hitCoin;
+          pointerId = ev.pointerId;
+          lockedAim = null;
+          canvas.setPointerCapture(ev.pointerId);
+          ev.preventDefault();
+          return;
+        }
+      }
+    }
+
     if (dStriker <= 68) {
       draggingAim = true;
       draggingSlide = false;
@@ -1476,6 +1566,13 @@
 
   function onPointerMove(ev) {
     if (ev.pointerId !== pointerId) return;
+    if (draggingCoin && mode === 'practice') {
+      const wp = cToW(pointerToCanvas(ev).x, pointerToCanvas(ev).y);
+      draggingCoin.x = Math.max(-4.35, Math.min(4.35, wp.x));
+      draggingCoin.z = Math.max(-4.35, Math.min(4.35, wp.z));
+      ev.preventDefault();
+      return;
+    }
     if (draggingSlide && canLocalControl() && match.striker) {
       const wp = cToW(pointerToCanvas(ev).x, pointerToCanvas(ev).y);
       match.setStrikerX(match.turn, wp.x);
@@ -1499,6 +1596,11 @@
 
   function onPointerUp(ev) {
     if (ev.pointerId !== pointerId) return;
+    if (draggingCoin) {
+      draggingCoin = null;
+      try { canvas.releasePointerCapture(ev.pointerId); } catch (_) {}
+      return;
+    }
     if (draggingSlide) {
       draggingSlide = false;
       try { canvas.releasePointerCapture(ev.pointerId); } catch (_) {}
@@ -1591,8 +1693,21 @@
     const t1 = $('timerP1');
     const isOfflineIdle = (mode === 'ai' || mode === 'local') && !localClockArmed;
 
-    const showP0 = shotTimes[0] > 0 && mode !== 'challenge' && !waitingForFriend;
-    const showP1 = shotTimes[1] > 0 && mode !== 'challenge' && !waitingForFriend;
+    const showP0 = shotTimes[0] > 0 && mode !== 'challenge' && mode !== 'practice' && !waitingForFriend;
+    const showP1 = shotTimes[1] > 0 && mode !== 'challenge' && mode !== 'practice' && !waitingForFriend;
+    const RING_CIRC = 132;
+    const syncRing = (elId, active, val, limit) => {
+      const rEl = $(elId);
+      if (!rEl) return;
+      if (!active || limit <= 0 || isOfflineIdle) {
+        rEl.style.strokeDashoffset = String(active ? 0 : RING_CIRC);
+        rEl.classList.remove('urgent');
+        return;
+      }
+      const frac = Math.max(0, Math.min(1, val / Math.max(1, limit)));
+      rEl.style.strokeDashoffset = String(RING_CIRC * (1 - frac));
+      rEl.classList.toggle('urgent', val <= 3);
+    };
     if (t0) {
       t0.classList.toggle('hidden', !showP0);
       const active0 = match.phase === 'aim' && match.turn === 0;
@@ -1600,6 +1715,7 @@
       t0.textContent = `⏱ ${val0}s`;
       t0.classList.toggle('active', active0 && !isOfflineIdle);
       t0.classList.toggle('urgent', active0 && !isOfflineIdle && val0 <= 3);
+      syncRing('ringP0', active0 && showP0, val0, shotTimes[0]);
     }
     if (t1) {
       t1.classList.toggle('hidden', !showP1);
@@ -1608,11 +1724,12 @@
       t1.textContent = `⏱ ${val1}s`;
       t1.classList.toggle('active', active1 && !isOfflineIdle);
       t1.classList.toggle('urgent', active1 && !isOfflineIdle && val1 <= 3);
+      syncRing('ringP1', active1 && showP1, val1, shotTimes[1]);
     }
 
     const sp = $('hudSeriesPill');
     if (sp) {
-      const showSeries = mode !== 'challenge' && !tournamentActive && (totalBoards > 1 || durationSec > 0);
+      const showSeries = mode !== 'challenge' && mode !== 'practice' && !tournamentActive && (totalBoards > 1 || durationSec > 0);
       sp.classList.toggle('hidden', !showSeries);
       if (showSeries) {
         sp.textContent = totalBoards > 1
@@ -1622,7 +1739,7 @@
     }
     const msRow = $('metaSeriesRow');
     if (msRow) {
-      const showMetaS = mode !== 'challenge' && !tournamentActive && (totalBoards > 1 || durationSec > 0);
+      const showMetaS = mode !== 'challenge' && mode !== 'practice' && !tournamentActive && (totalBoards > 1 || durationSec > 0);
       msRow.classList.toggle('hidden', !showMetaS);
       if (showMetaS && $('metaSeries')) {
         $('metaSeries').textContent = totalBoards > 1
@@ -1635,6 +1752,10 @@
     el.classList.remove('urgent');
     if (waitingForFriend && roomCode) {
       el.textContent = 'WAITING FRIEND…';
+      return;
+    }
+    if (mode === 'practice') {
+      el.textContent = 'PRACTISE MODE';
       return;
     }
     if (match.phase === 'gameover') {
@@ -1677,6 +1798,11 @@
     turnTimerSec = shotTimes[match.turn] || 0;
     turnTimerAcc = 0;
     shotWasBoost = false;
+    if (mode === 'practice') {
+      updatePracticeCounts();
+      updateHUD();
+      return;
+    }
     // Recharge 1 Power Shot every 3 shots in local modes
     if (mode !== 'online' && match.shotCount > 0 && match.shotCount % 3 === 0 && powerCharges < 1) {
       powerCharges = 1;
@@ -1742,6 +1868,7 @@
         match.winner = overallWinner;
         if (mode === 'ai' && overallWinner === 0) {
           progress.matchesWon = (progress.matchesWon || 0) + 1;
+          progress.coins = (progress.coins || 0) + (activePrize || 2000);
           saveProgress();
         }
         showVictoryModal(overallWinner, durationSec > 0 ? 'time_up' : 'completed');
@@ -1750,6 +1877,7 @@
 
       if (mode === 'ai' && match.winner === 0) {
         progress.matchesWon = (progress.matchesWon || 0) + 1;
+        progress.coins = (progress.coins || 0) + (activePrize || 2000);
         if (tournamentActive && tournamentRound === Engine.TOURNAMENT_ROUNDS.length) {
           progress.cupsWon = (progress.cupsWon || 0) + 1;
         }
@@ -1864,18 +1992,59 @@
     $('challengeShotsText').textContent = `Shot ${match.shotCount} / Par ${match.challenge.par} (Max ${match.challenge.maxShots})`;
   }
 
-  function updateHUD() {
-    const arena = Engine.getArena(match.arenaId);
-    const ruleLabel = mode === 'challenge' ? 'Trick Shot' : (match.ruleMode === 'freestyle' ? 'Freestyle' : (match.ruleMode === 'disc' ? 'Disc Pool' : 'Classic'));
+  function updatePracticeCounts() {
+    if (!match || !match.pieces) return;
+    let w = 0, b = 0, q = 0;
+    for (let i = 0; i < match.pieces.length; i++) {
+      const p = match.pieces[i];
+      if (p.state === 'pocketed') {
+        if (p.kind === 'white') w++;
+        else if (p.kind === 'black') b++;
+        else if (p.kind === 'queen') q++;
+      }
+    }
+    if ($('pracWhiteCnt')) $('pracWhiteCnt').textContent = String(w);
+    if ($('pracBlackCnt')) $('pracBlackCnt').textContent = String(b);
+    if ($('pracQueenCnt')) $('pracQueenCnt').textContent = String(q);
+    if ($('btnSpawnWhite')) $('btnSpawnWhite').classList.toggle('active', practiceTool === 'white');
+    if ($('btnSpawnBlack')) $('btnSpawnBlack').classList.toggle('active', practiceTool === 'black');
+    if ($('btnSpawnQueen')) $('btnSpawnQueen').classList.toggle('active', practiceTool === 'queen');
+  }
 
-    $('arenaSubLabel').textContent = `${arena.name} · ${tournamentActive ? 'Royal Cup' : ruleLabel}`;
-    $('hudModeLabel').textContent = mode === 'challenge' ? 'TRICK SHOT' : (tournamentActive ? `ROYAL CUP R${tournamentRound}` : `${ruleLabel.toUpperCase()} ${prefs.view3D ? '3D' : '2D'}`);
-    if ($('hudArenaShort')) $('hudArenaShort').textContent = arena.name.toUpperCase();
-    if ($('hudPrizePill')) $('hudPrizePill').textContent = mode === 'challenge' ? '🎯 Puzzle Mode' : (tournamentActive ? `🏆 Cup Round ${tournamentRound}/3` : `🪙 Prize: ${activePrize.toLocaleString()}`);
+  function updateHomeHeader() {
+    const avatars = Engine.AVATARS || ['👑'];
+    const myAv = avatars[prefs.avatar] || '👑';
+    if ($('homeAvatarIcon')) $('homeAvatarIcon').textContent = myAv;
+    if ($('homePlayerName')) $('homePlayerName').textContent = prefs.name || 'Champion';
+    const walletFmt = (Number(progress.coins) || 0).toLocaleString();
+    if ($('homeCoinWallet')) $('homeCoinWallet').textContent = walletFmt;
+    if ($('worldCoinWallet')) $('worldCoinWallet').textContent = walletFmt;
+    const ar = Engine.getArena(prefs.arenaId);
+    if ($('homeArenaTag')) $('homeArenaTag').textContent = `🌍 ${ar.country || 'INDIA'} · ${ar.name.toUpperCase()} · 3D ROYAL`;
+  }
+
+  function updateHUD() {
+    applyThemeVars();
+    updateHomeHeader();
+    const arena = Engine.getArena(match.arenaId);
+    const ruleLabel = mode === 'practice' ? 'Practise' : (mode === 'challenge' ? 'Trick Shot' : (match.ruleMode === 'freestyle' ? 'Freestyle' : (match.ruleMode === 'disc' ? 'Disc Pool' : 'Classic')));
+    const avatars = Engine.AVATARS || ['👑', '🤖'];
+
+    $('arenaSubLabel').textContent = `${arena.country || arena.name} · ${tournamentActive ? 'Royal Cup' : ruleLabel}`;
+    $('hudModeLabel').textContent = mode === 'practice' ? 'PRACTISE 3D' : (mode === 'challenge' ? 'TRICK SHOT' : (tournamentActive ? `ROYAL CUP R${tournamentRound}` : `${ruleLabel.toUpperCase()} ${prefs.view3D ? '3D' : '2D'}`));
+    if ($('hudArenaShort')) $('hudArenaShort').textContent = `${arena.country || arena.name.split(' ')[0]} · ${arena.name.split(' ')[0].toUpperCase()}`;
+    if ($('hudPrizeVal')) $('hudPrizeVal').textContent = (mode === 'practice' || mode === 'challenge') ? 'FREE' : activePrize.toLocaleString();
+
+    if ($('practiceBar')) {
+      $('practiceBar').classList.toggle('hidden', mode !== 'practice');
+      if (mode === 'practice') updatePracticeCounts();
+    }
 
     const qs = $('hudQueenStatus');
     qs.className = 'queen-status';
-    if (mode === 'challenge' && match.challenge) {
+    if (mode === 'practice') {
+      qs.textContent = practiceTool ? `Tap board to place ${practiceTool}` : 'Sandbox · Unlimited Shots';
+    } else if (mode === 'challenge' && match.challenge) {
       const remW = match.pieces.filter((p) => p.kind === 'white' && p.state === 'active').length;
       const remQ = match.queen && match.queen.state === 'active' ? 1 : 0;
       qs.textContent = `${remW + remQ} target${remW + remQ === 1 ? '' : 's'} left`;
@@ -1886,8 +2055,8 @@
 
     $('nameP0').textContent = players[0] ? players[0].name : 'Player 1';
     $('nameP1').textContent = players[1] ? players[1].name : 'Waiting…';
-    $('avatarP0').textContent = ((players[0] && players[0].name) || 'W').slice(0, 1).toUpperCase();
-    $('avatarP1').textContent = ((players[1] && players[1].name) || 'B').slice(0, 1).toUpperCase();
+    $('avatarP0').textContent = avatars[prefs.avatar] || '👑';
+    $('avatarP1').textContent = mode === 'ai' ? '🤖' : (mode === 'practice' ? '🎯' : (mode === 'challenge' ? '★' : (avatars[(players[1] && players[1].avatar) || 1] || '🐯')));
     $('scoreP0').textContent = String(match.points[0]);
     $('scoreP1').textContent = String(match.points[1]);
 
@@ -2098,9 +2267,9 @@
         ? `${location.origin}${location.pathname}${qParam}`
         : `Code: ${roomCode}`;
       const fmtLabel = Engine.getMatchFormat(matchFormat).label;
-      return `👑 Join my Carrom King 3D Private Room!\n${otpLine}Room Code: ${roomCode}\nFormat: ${fmtLabel} · Shot Timer: ${formatShotSummary(shotTimes)}\nDirect Link: ${joinLink}\nDownload Android APK (v1.3): ${APK_RELEASE_URL}`;
+      return `👑 Join my Carrom King 3D Private Room!\n${otpLine}Room Code: ${roomCode}\nFormat: ${fmtLabel} · Shot Timer: ${formatShotSummary(shotTimes)}\nDirect Link: ${joinLink}\nDownload Android APK (v1.4): ${APK_RELEASE_URL}`;
     }
-    return `👑 Play Carrom King 3D with me!\n${pName} · ${progress.cupsWon} 🏆 Cups · ${totalStars}/${maxStars} ★ Stars\nDownload Free Offline Android APK (v1.3):\n${APK_RELEASE_URL}`;
+    return `👑 Play Carrom King 3D with me!\n${pName} · ${progress.cupsWon} 🏆 Cups · ${totalStars}/${maxStars} ★ Stars\nDownload Free Offline Android APK (v1.4):\n${APK_RELEASE_URL}`;
   }
 
   function shareRoomOnWhatsApp() {
@@ -2127,7 +2296,7 @@
     $('shareMessageBox').value = getShareText(activeShareTab);
     $('shareQrCaption').textContent = (activeShareTab === 'room' && roomCode)
       ? (activeOtp ? `Scan OTP ${formatOtp(activeOtp)}` : `Scan to Join ${roomCode}`)
-      : 'Scan to Download APK v1.3';
+      : 'Scan to Download APK v1.4';
     if (QR) {
       QR.draw($('shareQrCanvas'), getShareQrUrl(activeShareTab), { size: 220, fg: '#2b160b', bg: '#fbf4e6', quiet: 3 });
     }
@@ -2176,7 +2345,7 @@
     g.textAlign = 'left'; g.fillStyle = '#e6c57a'; g.font = 'bold 19px sans-serif';
     g.fillText(`🏆 Cups: ${progress.cupsWon}    ★ Stars: ${getTotalChallengeStars()}/${Engine.TRICK_SHOTS.length * 3}    Wins: ${progress.matchesWon}`, 62, 386);
     g.fillStyle = '#c4b196'; g.font = '15px sans-serif';
-    g.fillText('Scan QR to play Carrom King 3D v1.3 on Android!', 62, 420);
+    g.fillText('Scan QR to play Carrom King 3D v1.4 on Android!', 62, 420);
 
     // Embedded scannable QR code
     if (QR) {
@@ -2185,7 +2354,7 @@
       g.fillStyle = '#fbf4e6'; g.fillRect(542, 130, 200, 200);
       g.drawImage(qrC, 542, 130);
       g.fillStyle = '#ffe18f'; g.font = 'bold 15px sans-serif'; g.textAlign = 'center';
-      g.fillText(activeShareTab === 'room' && roomCode ? (activeOtp ? `OTP: ${formatOtp(activeOtp)}` : `JOIN: ${roomCode}`) : 'GET APK v1.3', 642, 355);
+      g.fillText(activeShareTab === 'room' && roomCode ? (activeOtp ? `OTP: ${formatOtp(activeOtp)}` : `JOIN: ${roomCode}`) : 'GET APK v1.4', 642, 355);
     }
 
     const dataUrl = c.toDataURL('image/png');
@@ -2244,7 +2413,7 @@
     const linkLine = (!IS_ANDROID_APP && location.protocol.startsWith('http'))
       ? `${location.origin}${location.pathname}?otp=${pass.otp}\n`
       : '';
-    return `🔐 Carrom King 3D — Online Multiplayer OTP\nGame OTP: ${formatOtp(pass.otp)} (Room: ${pass.code})\n${arenaName} · ${ruleLabel} · ${fmtLabel} · Timer: ${timerLabel}\nPrize: ${Number(pass.prize || 2000).toLocaleString()} · Valid ~${minsLeft} min\n${linkLine}APK v1.3: ${APK_RELEASE_URL}`;
+    return `🔐 Carrom King 3D — Online Multiplayer OTP\nGame OTP: ${formatOtp(pass.otp)} (Room: ${pass.code})\n${arenaName} · ${ruleLabel} · ${fmtLabel} · Timer: ${timerLabel}\nPrize: ${Number(pass.prize || 2000).toLocaleString()} · Valid ~${minsLeft} min\n${linkLine}APK v1.4: ${APK_RELEASE_URL}`;
   }
 
   function updateAdminServerRow() {
@@ -2377,9 +2546,19 @@
     if (Array.isArray(msg.seriesPoints)) seriesPoints = [msg.seriesPoints[0] || 0, msg.seriesPoints[1] || 0];
   }
 
+  function closeHomeScreen() {
+    if ($('homeScreen')) $('homeScreen').classList.add('hidden');
+  }
+
+  function openHomeScreen() {
+    updateHomeHeader();
+    if ($('homeScreen')) $('homeScreen').classList.remove('hidden');
+  }
+
   function startLocalMatch(newMode) {
     if (mode === 'online' || mode === 'spectator') wsSend({ type: 'ROOM_LEAVE' });
     resetMatchState();
+    practiceTool = null; draggingCoin = null;
     const fmt = Engine.getMatchFormat(prefs.matchFormat);
     matchFormat = fmt.id;
     totalBoards = fmt.totalBoards;
@@ -2394,27 +2573,54 @@
 
     tournamentActive = false; tournamentRound = 0; activeChallengeId = null;
     bothSideSliders = (newMode === 'local');
-    mode = newMode; flipView = false; mySeat = 0; roomCode = null; activeOtp = null; activePrize = 2000; reconnectToken = null; watchCount = 0;
+    mode = newMode; flipView = false; mySeat = 0; roomCode = null; activeOtp = null;
+    activePrize = Engine.getArena(prefs.arenaId).prizePool || 2000;
+    reconnectToken = null; watchCount = 0;
     const cleanName = ($('playerNameInput').value || prefs.name || 'Champion').trim().slice(0, 20) || 'Champion';
     const cleanName2 = (($('player2NameInput') && $('player2NameInput').value) || prefs.player2Name || 'Player 2').trim().slice(0, 20) || 'Player 2';
     prefs.name = cleanName;
     prefs.player2Name = cleanName2;
     savePrefs();
     players = newMode === 'ai'
-      ? [{ name: cleanName, strikerSkin: prefs.strikerSkin, avatar: 0 }, { name: `AI ${prefs.aiDiff.charAt(0).toUpperCase() + prefs.aiDiff.slice(1)}`, strikerSkin: 'obsidian', avatar: 1 }]
-      : [{ name: cleanName, strikerSkin: prefs.strikerSkin, avatar: 0 }, { name: cleanName2, strikerSkin: 'emerald', avatar: 1 }];
+      ? [{ name: cleanName, strikerSkin: prefs.strikerSkin, avatar: prefs.avatar }, { name: `AI ${prefs.aiDiff.charAt(0).toUpperCase() + prefs.aiDiff.slice(1)}`, strikerSkin: 'obsidian', avatar: 1 }]
+      : [{ name: cleanName, strikerSkin: prefs.strikerSkin, avatar: prefs.avatar }, { name: cleanName2, strikerSkin: 'emerald', avatar: 2 }];
     match = new Engine.CarromMatch({ ruleMode: prefs.ruleMode, arenaId: prefs.arenaId, x2Pocket: Math.floor(Math.random() * 4), startTurn: 0 });
+    closeHomeScreen();
     $('lobbyModal').classList.add('hidden'); $('victoryModal').classList.add('hidden');
     if ($('playersModal')) $('playersModal').classList.add('hidden');
+    if ($('worldModal')) $('worldModal').classList.add('hidden');
+    if ($('shopModal')) $('shopModal').classList.add('hidden');
     updateHUD();
     showSpeech('Good luck! 🤝');
-    showToast(newMode === 'local' ? `${cleanName} vs ${cleanName2} · Both-Side Sliders ON` : `${fmt.label} · ${formatShotSummary(shotTimes)} — Break!`);
+    showToast(newMode === 'local' ? `${cleanName} vs ${cleanName2} · Both-Side Sliders ON` : `${Engine.getArena(prefs.arenaId).country || ''} · Prize ${activePrize.toLocaleString()}`);
     addChatLine('', `Started ${prefs.ruleMode.toUpperCase()} (${fmt.label}, ${formatShotSummary(shotTimes)})${newMode === 'local' ? ` — ${cleanName} vs ${cleanName2}` : ''}.`, true);
+  }
+
+  function startPracticeMode(arenaId) {
+    if (mode === 'online' || mode === 'spectator') wsSend({ type: 'ROOM_LEAVE' });
+    resetMatchState();
+    practiceTool = null; draggingCoin = null;
+    matchFormat = 'single'; totalBoards = 1; durationSec = 0; boardNum = 1;
+    seriesWins = [0, 0]; seriesPoints = [0, 0]; matchTimeLeft = 0;
+    shotTimes = [0, 0]; turnTimerSec = 0; localClockArmed = false;
+    tournamentActive = false; tournamentRound = 0; activeChallengeId = null; bothSideSliders = false;
+    if (arenaId) { prefs.arenaId = arenaId; savePrefs(); }
+    mode = 'practice'; flipView = false; mySeat = 0; roomCode = null; activeOtp = null; activePrize = 0; watchCount = 0;
+    match = Engine.createPracticeMatch(prefs.arenaId);
+    players = [{ name: prefs.name || 'Champion', strikerSkin: prefs.strikerSkin, avatar: prefs.avatar }, { name: 'Sandbox', strikerSkin: 'ivory', avatar: 1 }];
+    closeHomeScreen();
+    $('lobbyModal').classList.add('hidden'); $('victoryModal').classList.add('hidden');
+    if ($('worldModal')) $('worldModal').classList.add('hidden');
+    if ($('shopModal')) $('shopModal').classList.add('hidden');
+    boardCacheKey = '';
+    updateHUD();
+    showToast('🎯 Practise Mode — Tap Hex coins or drag freely!');
   }
 
   function startTournament(roundNum) {
     if (mode === 'online' || mode === 'spectator') wsSend({ type: 'ROOM_LEAVE' });
     resetMatchState();
+    practiceTool = null; draggingCoin = null;
     matchFormat = 'single'; totalBoards = 1; durationSec = 0; boardNum = 1;
     seriesWins = [0, 0]; seriesPoints = [0, 0]; matchTimeLeft = 0;
     shotTimes = [prefs.shotTimeP0, prefs.shotTimeP1];
@@ -2424,12 +2630,15 @@
     const rIdx = Math.max(1, Math.min(Engine.TOURNAMENT_ROUNDS.length, roundNum || 1)) - 1;
     const rInfo = Engine.TOURNAMENT_ROUNDS[rIdx];
     tournamentActive = true; tournamentRound = rInfo.round; activeChallengeId = null; bothSideSliders = false;
-    mode = 'ai'; flipView = false; mySeat = 0; roomCode = null; activeOtp = null; activePrize = 2000; watchCount = 0;
+    mode = 'ai'; flipView = false; mySeat = 0; roomCode = null; activeOtp = null;
+    activePrize = rInfo.round === 3 ? 50000 : (rInfo.round === 2 ? 20000 : 10000);
+    watchCount = 0;
     prefs.aiDiff = rInfo.diff; prefs.arenaId = rInfo.arenaId;
     const cleanName = ($('playerNameInput').value || prefs.name || 'Champion').trim().slice(0, 20) || 'Champion';
     prefs.name = cleanName; savePrefs();
-    players = [{ name: cleanName, strikerSkin: prefs.strikerSkin, avatar: 0 }, { name: rInfo.opponent, strikerSkin: rInfo.round === 3 ? 'crimson' : 'obsidian', avatar: 1 }];
+    players = [{ name: cleanName, strikerSkin: prefs.strikerSkin, avatar: prefs.avatar }, { name: rInfo.opponent, strikerSkin: rInfo.round === 3 ? 'crimson' : 'obsidian', avatar: 1 }];
     match = new Engine.CarromMatch({ ruleMode: rInfo.ruleMode, arenaId: rInfo.arenaId, x2Pocket: Math.floor(Math.random() * 4) });
+    closeHomeScreen();
     $('lobbyModal').classList.add('hidden'); $('victoryModal').classList.add('hidden');
     updateHUD();
     showToast(`Royal Cup ${rInfo.title} — ${Engine.getArena(rInfo.arenaId).name}`);
@@ -2439,6 +2648,7 @@
   function startChallenge(challengeId) {
     if (mode === 'online' || mode === 'spectator') wsSend({ type: 'ROOM_LEAVE' });
     resetMatchState();
+    practiceTool = null; draggingCoin = null;
     matchFormat = 'single'; totalBoards = 1; durationSec = 0; boardNum = 1;
     seriesWins = [0, 0]; seriesPoints = [0, 0]; matchTimeLeft = 0;
     shotTimes = [0, 0]; turnTimerSec = 0; localClockArmed = false;
@@ -2448,10 +2658,157 @@
     const cleanName = ($('playerNameInput').value || prefs.name || 'Champion').trim().slice(0, 20) || 'Champion';
     prefs.name = cleanName; savePrefs();
     match = Engine.createTrickShotMatch(challengeId);
-    players = [{ name: cleanName, strikerSkin: prefs.strikerSkin, avatar: 0 }, { name: `Par ${match.challenge.par}`, strikerSkin: 'ivory', avatar: 1 }];
+    players = [{ name: cleanName, strikerSkin: prefs.strikerSkin, avatar: prefs.avatar }, { name: `Par ${match.challenge.par}`, strikerSkin: 'ivory', avatar: 1 }];
+    closeHomeScreen();
     $('lobbyModal').classList.add('hidden'); $('victoryModal').classList.add('hidden');
     updateHUD();
     showToast(`${match.challenge.name} — Par ${match.challenge.par}`);
+  }
+
+  function getLandmarkSvg(key) {
+    switch (key) {
+      case 'india': // Taj Mahal
+        return `<svg viewBox="0 0 120 72" width="110" height="66"><rect x="18" y="46" width="84" height="18" rx="2" fill="#f7efe2"/><path d="M40 46 Q60 10 80 46Z" fill="#fffaf0" stroke="#c9b69a" stroke-width="1.5"/><rect x="59" y="12" width="2" height="10" fill="#d9a441"/><path d="M52 46 V36 A8 8 0 0 1 68 36 V46Z" fill="#9c7e62"/><rect x="20" y="20" width="6" height="44" fill="#f0e4d2"/><rect x="94" y="20" width="6" height="44" fill="#f0e4d2"/><circle cx="23" cy="20" r="4" fill="#fff8ea"/><circle cx="97" cy="20" r="4" fill="#fff8ea"/><rect x="10" y="62" width="100" height="6" rx="2" fill="#32a852"/></svg>`;
+      case 'dubai': // Burj Al Arab sail
+        return `<svg viewBox="0 0 120 72" width="110" height="66"><path d="M46 64 L46 8 Q84 22 86 64Z" fill="#2892d7" stroke="#b3e5ff" stroke-width="2"/><line x1="46" y1="8" x2="46" y2="64" stroke="#e0f4ff" stroke-width="3"/><line x1="46" y1="28" x2="77" y2="28" stroke="#9be2ff" stroke-width="1.5"/><line x1="46" y1="42" x2="83" y2="42" stroke="#9be2ff" stroke-width="1.5"/><line x1="46" y1="54" x2="85" y2="54" stroke="#9be2ff" stroke-width="1.5"/><rect x="14" y="62" width="92" height="6" rx="2" fill="#7c4dff"/></svg>`;
+      case 'london': // Big Ben & London Eye
+        return `<svg viewBox="0 0 120 72" width="110" height="66"><circle cx="78" cy="36" r="24" fill="none" stroke="#dce8ff" stroke-width="3"/><circle cx="78" cy="36" r="18" fill="none" stroke="#9bb8f0" stroke-width="1" stroke-dasharray="3 3"/><rect x="30" y="20" width="16" height="44" fill="#e6b95c" stroke="#6b4d12"/><polygon points="30,20 38,4 46,20" fill="#4f6d8a"/><circle cx="38" cy="30" r="5" fill="#fffdf5"/><rect x="12" y="62" width="96" height="6" rx="2" fill="#d32f2f"/></svg>`;
+      case 'egypt': // Pyramids & Sun
+        return `<svg viewBox="0 0 120 72" width="110" height="66"><circle cx="88" cy="22" r="11" fill="#ffd166" opacity="0.9"/><polygon points="14,62 46,18 78,62" fill="#e0a938"/><polygon points="46,18 78,62 60,62" fill="#b37f1c"/><polygon points="56,62 82,28 108,62" fill="#f2c45a"/><polygon points="82,28 108,62 94,62" fill="#bd8920"/><rect x="8" y="62" width="104" height="6" rx="2" fill="#a87018"/></svg>`;
+      case 'singapore': // Marina Bay + Merlion arc
+        return `<svg viewBox="0 0 120 72" width="110" height="66"><rect x="24" y="24" width="10" height="38" rx="2" fill="#b5dce0"/><rect x="42" y="24" width="10" height="38" rx="2" fill="#b5dce0"/><rect x="60" y="24" width="10" height="38" rx="2" fill="#b5dce0"/><path d="M18 22 Q48 16 80 20 L76 26 Q48 22 20 26Z" fill="#26d1c6"/><path d="M84 62 Q92 40 96 34 Q102 34 100 44 L98 62Z" fill="#fff"/><path d="M92 38 Q78 36 72 56" fill="none" stroke="#85f7ff" stroke-width="2.5" stroke-dasharray="3 2"/><rect x="10" y="62" width="100" height="6" rx="2" fill="#00a8a8"/></svg>`;
+      case 'france': // Eiffel Tower
+        return `<svg viewBox="0 0 120 72" width="110" height="66"><path d="M60 6 L64 26 L72 46 L86 62 L72 62 Q60 44 48 62 L34 62 L48 46 L56 26Z" fill="#f0d9b5" stroke="#8a6c40" stroke-width="1.5"/><line x1="48" y1="42" x2="72" y2="42" stroke="#8a6c40" stroke-width="2.5"/><line x1="54" y1="26" x2="66" y2="26" stroke="#8a6c40" stroke-width="2"/><rect x="12" y="62" width="96" height="6" rx="2" fill="#1b9aaa"/></svg>`;
+      default: // USA Statue of Liberty silhouette
+        return `<svg viewBox="0 0 120 72" width="110" height="66"><circle cx="44" cy="14" r="5" fill="#ffd166"/><rect x="42" y="18" width="4" height="16" fill="#52c4a8"/><rect x="48" y="28" width="24" height="34" rx="4" fill="#60cfb4"/><polygon points="60,12 52,26 68,26" fill="#4fb89e"/><circle cx="60" cy="30" r="6" fill="#60cfb4"/><rect x="14" y="62" width="92" height="6" rx="2" fill="#c93038"/></svg>`;
+    }
+  }
+
+  function renderWorldModal() {
+    updateHomeHeader();
+    const grid = $('worldArenaGrid');
+    if (!grid) return;
+    grid.innerHTML = '';
+    const ids = Engine.WORLD_TOUR_IDS || ['mumbai', 'dubai', 'london', 'egypt', 'singapore', 'france', 'usa'];
+    ids.forEach((id) => {
+      const a = Engine.getArena(id);
+      const card = document.createElement('div');
+      card.className = 'world-card' + (prefs.arenaId === a.id ? ' active' : '');
+      card.innerHTML = `
+        <div class="world-svg-wrap">${getLandmarkSvg(a.landmark)}</div>
+        <div class="world-ribbon" style="background:${a.bannerGrad || 'linear-gradient(90deg,#169c46,#54d432)'};">${escapeHtml(a.country || a.name)}</div>
+        <div class="world-prize-row">🪙 Prize: ${Number(a.prizePool || 2000).toLocaleString()}</div>
+      `;
+      const row = document.createElement('div');
+      row.className = 'world-btn-row';
+      const btnPlay = document.createElement('button');
+      btnPlay.type = 'button';
+      btnPlay.className = 'btn btn-primary btn-xs';
+      btnPlay.textContent = '▶ Play 3D';
+      btnPlay.addEventListener('click', () => {
+        prefs.arenaId = a.id;
+        savePrefs();
+        buildPickers();
+        startLocalMatch('ai');
+      });
+      const btnOnline = document.createElement('button');
+      btnOnline.type = 'button';
+      btnOnline.className = 'btn btn-players btn-xs';
+      btnOnline.textContent = '⚡ Online';
+      btnOnline.addEventListener('click', () => {
+        prefs.arenaId = a.id;
+        savePrefs();
+        buildPickers();
+        $('worldModal').classList.add('hidden');
+        closeHomeScreen();
+        if (wsOpen) {
+          wsSend({ type: 'HELLO', name: prefs.name, avatar: prefs.avatar, lvl: 12, strikerSkin: prefs.strikerSkin });
+          wsSend({ type: 'QUEUE_JOIN', ruleMode: prefs.ruleMode, arenaId: a.id, matchFormat: prefs.matchFormat, shotTimes: [prefs.shotTimeP0, prefs.shotTimeP1] });
+          showToast(`Searching ${a.country} online…`);
+        } else {
+          $('lobbyModal').classList.remove('hidden');
+          showToast('Connect LAN/server or play offline 3D!');
+        }
+      });
+      row.appendChild(btnPlay);
+      row.appendChild(btnOnline);
+      card.appendChild(row);
+      grid.appendChild(card);
+    });
+  }
+
+  function renderShopModal(tab) {
+    if (tab) activeShopTab = tab;
+    const seg = $('shopTabSeg');
+    if (seg) {
+      seg.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.tab === activeShopTab));
+    }
+    const body = $('shopTabBody');
+    if (!body) return;
+    body.innerHTML = '';
+
+    if (activeShopTab === 'strikers') {
+      const grid = document.createElement('div');
+      grid.className = 'shop-grid';
+      Engine.STRIKER_SKINS.forEach((s) => {
+        const isEq = prefs.strikerSkin === s.id;
+        const card = document.createElement('button');
+        card.type = 'button';
+        card.className = 'shop-card' + (isEq ? ' active' : '');
+        card.innerHTML = `
+          <div class="skin-disc" style="width:42px;height:42px;background:radial-gradient(circle at 35% 30%,${s.shine},${s.body});border:4px solid ${s.rim};box-shadow:0 0 12px ${s.ring};"></div>
+          <strong style="font-size:0.82rem;color:var(--ivory);">${escapeHtml(s.name)}</strong>
+          <span style="font-size:0.7rem;color:var(--brass-bright);">${isEq ? '✓ Equipped' : 'Tap to Equip'}</span>
+        `;
+        card.addEventListener('click', () => {
+          prefs.strikerSkin = s.id; savePrefs();
+          if (players[mySeat]) players[mySeat].strikerSkin = s.id;
+          applyThemeVars(); buildPickers(); renderShopModal('strikers');
+          showToast(`Striker: ${s.name}`);
+        });
+        grid.appendChild(card);
+      });
+      body.appendChild(grid);
+    } else if (activeShopTab === 'pucks') {
+      const grid = document.createElement('div');
+      grid.className = 'shop-grid';
+      (Engine.PUCK_SKINS || []).forEach((ps) => {
+        const isEq = prefs.puckSkin === ps.id;
+        const card = document.createElement('button');
+        card.type = 'button';
+        card.className = 'shop-card' + (isEq ? ' active' : '');
+        card.innerHTML = `
+          <div class="shop-puck-preview">
+            <i style="background:${ps.swatchWhite};"></i>
+            <i style="background:${ps.swatchBlack};"></i>
+            <i style="background:${ps.swatchQueen};"></i>
+          </div>
+          <strong style="font-size:0.82rem;color:var(--ivory);">${escapeHtml(ps.name)}</strong>
+          <span style="font-size:0.7rem;color:var(--brass-bright);">${isEq ? '✓ Equipped' : 'Tap to Equip'}</span>
+        `;
+        card.addEventListener('click', () => {
+          prefs.puckSkin = ps.id; savePrefs(); renderShopModal('pucks');
+          showToast(`Pucks: ${ps.name}`);
+        });
+        grid.appendChild(card);
+      });
+      body.appendChild(grid);
+    } else {
+      const grid = document.createElement('div');
+      grid.className = 'shop-avatar-grid';
+      (Engine.AVATARS || ['👑']).forEach((em, idx) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'shop-avatar-btn' + (prefs.avatar === idx ? ' active' : '');
+        btn.textContent = em;
+        btn.addEventListener('click', () => {
+          prefs.avatar = idx; savePrefs(); updateHUD(); renderShopModal('avatars');
+          showToast(`Avatar updated: ${em}`);
+        });
+        grid.appendChild(btn);
+      });
+      body.appendChild(grid);
+    }
   }
 
   // ---------- WebSocket Multiplayer ----------
@@ -2610,10 +2967,13 @@
         waitingForFriend = false; pendingIncomingChallenge = null; pendingOutgoingChallengeId = null;
         bothSideSliders = false;
         renderIncomingChallengeBar();
+        closeHomeScreen();
         $('queueBanner').classList.add('hidden'); $('lobbyModal').classList.add('hidden');
         $('victoryModal').classList.add('hidden'); $('shareModal').classList.add('hidden');
         $('adminModal').classList.add('hidden');
         if ($('playersModal')) $('playersModal').classList.add('hidden');
+        if ($('worldModal')) $('worldModal').classList.add('hidden');
+        if ($('shopModal')) $('shopModal').classList.add('hidden');
         roomCode = msg.code;
         activeOtp = msg.otp || null;
         activePrize = msg.prize || 2000;
@@ -2976,10 +3336,15 @@
   }
 
   window.CarromHandleBack = function () {
-    const modals = ['playersModal', 'adminModal', 'shareModal', 'victoryModal', 'leaderboardModal', 'lobbyModal'];
+    const modals = ['shopModal', 'worldModal', 'playersModal', 'adminModal', 'shareModal', 'victoryModal', 'leaderboardModal', 'lobbyModal'];
     for (let i = 0; i < modals.length; i++) {
       const m = $(modals[i]);
       if (m && !m.classList.contains('hidden')) { m.classList.add('hidden'); return true; }
+    }
+    const hs = $('homeScreen');
+    if (hs && hs.classList.contains('hidden')) {
+      openHomeScreen();
+      return true;
     }
     return false;
   };
@@ -2993,6 +3358,7 @@
 
     if (IS_ANDROID_APP) {
       if ($('btnDownloadApk')) $('btnDownloadApk').classList.add('hidden');
+      if ($('btnHomeDownloadApk')) $('btnHomeDownloadApk').classList.add('hidden');
       if ($('btnLobbyDownloadApk')) $('btnLobbyDownloadApk').classList.add('hidden');
       if ($('lanServerRow')) $('lanServerRow').classList.remove('hidden');
       if ($('lanServerInput')) $('lanServerInput').value = customWsUrl;
@@ -3191,7 +3557,8 @@
     $('btnStartTournament').addEventListener('click', () => startTournament(1));
     $('btnRetryChallenge').addEventListener('click', () => { if (activeChallengeId) startChallenge(activeChallengeId); });
     $('btnQuickRestart').addEventListener('click', () => {
-      if (mode === 'challenge' && activeChallengeId) startChallenge(activeChallengeId);
+      if (mode === 'practice') startPracticeMode(prefs.arenaId);
+      else if (mode === 'challenge' && activeChallengeId) startChallenge(activeChallengeId);
       else if (tournamentActive) startTournament(tournamentRound);
       else if (mode === 'ai' || mode === 'local') startLocalMatch(mode);
     });
@@ -3467,6 +3834,93 @@
       });
     }
 
+    // v1.4.0 Home Hub, World Tour, Skins Shop & Practice Mode Hex Spawners
+    const syncMuteIcons = () => {
+      const ico = AudioFX.isMuted() ? '🔇' : '🔊';
+      if ($('btnMute')) $('btnMute').textContent = ico;
+      if ($('btnHomeMute')) $('btnHomeMute').textContent = ico;
+    };
+    syncMuteIcons();
+    if ($('btnHomeMute')) {
+      $('btnHomeMute').addEventListener('click', () => {
+        AudioFX.toggleMute();
+        syncMuteIcons();
+      });
+    }
+    if ($('btnMute')) $('btnMute').addEventListener('click', () => setTimeout(syncMuteIcons, 0));
+
+    if ($('btnGoHome')) $('btnGoHome').addEventListener('click', openHomeScreen);
+    if ($('btnHomeProfile')) $('btnHomeProfile').addEventListener('click', () => { renderShopModal('avatars'); $('shopModal').classList.remove('hidden'); });
+    if ($('btnClaimBonus')) {
+      $('btnClaimBonus').addEventListener('click', () => {
+        progress.coins = (Number(progress.coins) || 0) + 5000;
+        saveProgress();
+        updateHomeHeader();
+        AudioFX.playQueenCover();
+        haptic(30);
+        showToast('🪙 +5,000 Free Coins added!');
+      });
+    }
+    if ($('btnHomePlayNow')) $('btnHomePlayNow').addEventListener('click', () => startLocalMatch('ai'));
+    if ($('btnHomeWorld')) $('btnHomeWorld').addEventListener('click', () => { renderWorldModal(); $('worldModal').classList.remove('hidden'); });
+    if ($('btnHomeFriends')) $('btnHomeFriends').addEventListener('click', () => { buildChallengePicker(); closeHomeScreen(); $('lobbyModal').classList.remove('hidden'); });
+    if ($('btnHomePractice')) $('btnHomePractice').addEventListener('click', () => startPracticeMode(prefs.arenaId));
+    if ($('btnHomeChallenges')) $('btnHomeChallenges').addEventListener('click', () => { buildChallengePicker(); closeHomeScreen(); $('lobbyModal').classList.remove('hidden'); });
+    if ($('btnHomeShop')) $('btnHomeShop').addEventListener('click', () => { renderShopModal('strikers'); $('shopModal').classList.remove('hidden'); });
+    if ($('btnHomePlayers')) $('btnHomePlayers').addEventListener('click', openPlayersModal);
+    if ($('btnHomeAdmin')) $('btnHomeAdmin').addEventListener('click', openAdminModal);
+    if ($('btnHomeRanks')) $('btnHomeRanks').addEventListener('click', openLeaderboard);
+    if ($('btnHomeShare')) $('btnHomeShare').addEventListener('click', () => openShareModal('apk'));
+
+    if ($('btnOpenWorld')) $('btnOpenWorld').addEventListener('click', () => { renderWorldModal(); $('worldModal').classList.remove('hidden'); });
+    if ($('btnCloseWorld')) $('btnCloseWorld').addEventListener('click', () => $('worldModal').classList.add('hidden'));
+    if ($('btnOpenShop')) $('btnOpenShop').addEventListener('click', () => { renderShopModal(activeShopTab); $('shopModal').classList.remove('hidden'); });
+    if ($('btnCloseShop')) $('btnCloseShop').addEventListener('click', () => $('shopModal').classList.add('hidden'));
+    if ($('shopTabSeg')) {
+      $('shopTabSeg').querySelectorAll('button').forEach((btn) => {
+        btn.addEventListener('click', () => renderShopModal(btn.dataset.tab));
+      });
+    }
+
+    const bindHexSpawner = (id, kind) => {
+      const el = $(id);
+      if (!el) return;
+      el.addEventListener('click', () => {
+        if (mode !== 'practice') return;
+        practiceTool = practiceTool === kind ? null : kind;
+        updatePracticeCounts();
+        updateHUD();
+        if (practiceTool) showToast(`Tap 3D board to place ${kind} coin!`);
+      });
+    };
+    bindHexSpawner('btnSpawnWhite', 'white');
+    bindHexSpawner('btnSpawnBlack', 'black');
+    bindHexSpawner('btnSpawnQueen', 'queen');
+    if ($('btnSpawnRack')) {
+      $('btnSpawnRack').addEventListener('click', () => {
+        if (mode !== 'practice') return;
+        practiceTool = null;
+        match = new Engine.CarromMatch({ ruleMode: 'classic', arenaId: prefs.arenaId, x2Pocket: -1, startTurn: 0 });
+        match.isPractice = true;
+        updatePracticeCounts();
+        updateHUD();
+        showToast('Full 19-coin Centre Circle racked!');
+      });
+    }
+    if ($('btnPracticeClear')) {
+      $('btnPracticeClear').addEventListener('click', () => {
+        if (mode !== 'practice') return;
+        practiceTool = null;
+        for (let i = 0; i < match.pieces.length; i++) {
+          const p = match.pieces[i];
+          if (p.kind !== 'striker') { p.state = 'pocketed'; p.vx = 0; p.vz = 0; }
+        }
+        updatePracticeCounts();
+        updateHUD();
+        showToast('Board cleared — tap Hex coins to place!');
+      });
+    }
+
     document.querySelectorAll('.emoji-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         const em = btn.dataset.emoji;
@@ -3486,7 +3940,7 @@
       }
     });
 
-    ['lobbyModal', 'leaderboardModal', 'shareModal', 'adminModal', 'playersModal'].forEach((id) => {
+    ['lobbyModal', 'leaderboardModal', 'shareModal', 'adminModal', 'playersModal', 'worldModal', 'shopModal'].forEach((id) => {
       const el = $(id);
       if (el) el.addEventListener('click', (ev) => { if (ev.target === el) el.classList.add('hidden'); });
     });
@@ -3495,7 +3949,7 @@
   bindUI();
   updateHUD();
   showSpeech('Good luck! 🤝');
-  addChatLine('', 'Drag the gold striker to aim & shoot, tap 🔍 Players to challenge online, or 📤 Share!', true);
+  addChatLine('', 'Tap 🏠 Home for World Tour, Practise Mode & Skins Shop — or drag striker to shoot!', true);
   connectWS();
   requestAnimationFrame(loop);
 })();

@@ -13,7 +13,8 @@
   const AudioFX = window.CarromAudio;
   const QR = window.CarromQR;
 
-  const APK_RELEASE_URL = 'https://github.com/rakeshadsul04-cyber/carrom-king-online/raw/v1.4.0/releases/carrom-king-v1.4.apk';
+  const APK_RELEASE_URL = 'https://github.com/rakeshadsul04-cyber/carrom-king-online/raw/v1.5.0/releases/carrom-king-v1.5.apk';
+  const DEFAULT_CLOUD_WS_URL = 'wss://carrom-king-online-1033240355039.asia-southeast1.run.app/ws';
 
   const CANVAS_SIZE = 900;
   const HALF_CANVAS = CANVAS_SIZE / 2;
@@ -88,8 +89,38 @@
   if (typeof prefs.shotTimeP0 !== 'number') prefs.shotTimeP0 = 5;
   if (typeof prefs.shotTimeP1 !== 'number') prefs.shotTimeP1 = 5;
 
+  function getSyncProfilePayload() {
+    return {
+      name: prefs.name,
+      coins: progress.coins,
+      lvl: Math.max(1, 1 + Math.floor((progress.matchesWon || 0) / 3)),
+      wins: progress.matchesWon || 0,
+      strikerSkin: prefs.strikerSkin || 'filigree'
+    };
+  }
+
+  window.carromGetLocalProfile = getSyncProfilePayload;
+  window.carromApplyCloudProfile = (remote) => {
+    if (!remote || typeof remote !== 'object') return;
+    if (typeof remote.coins === 'number' && remote.coins > progress.coins) {
+      progress.coins = remote.coins;
+    }
+    if (typeof remote.wins === 'number' && remote.wins > progress.matchesWon) {
+      progress.matchesWon = remote.wins;
+    }
+    if (typeof remote.name === 'string' && remote.name.trim() && prefs.name === 'Champion') {
+      prefs.name = remote.name.trim().slice(0, 20);
+    }
+    try { localStorage.setItem(STORAGE_PREFS, JSON.stringify(prefs)); } catch (_) {}
+    try { localStorage.setItem(STORAGE_PROGRESS, JSON.stringify(progress)); } catch (_) {}
+    if (typeof refreshHomeHub === 'function') refreshHomeHub();
+  };
+
   function savePrefs() {
     try { localStorage.setItem(STORAGE_PREFS, JSON.stringify(prefs)); } catch (_) {}
+    if (typeof window.carromFirebaseSyncProfile === 'function') {
+      window.carromFirebaseSyncProfile(getSyncProfilePayload());
+    }
   }
 
   let progress = { cupsWon: 0, matchesWon: 0, coins: 25000, challengeStars: {} };
@@ -105,6 +136,9 @@
 
   function saveProgress() {
     try { localStorage.setItem(STORAGE_PROGRESS, JSON.stringify(progress)); } catch (_) {}
+    if (typeof window.carromFirebaseSyncProfile === 'function') {
+      window.carromFirebaseSyncProfile(getSyncProfilePayload());
+    }
   }
 
   function applyThemeVars() {
@@ -2267,9 +2301,9 @@
         ? `${location.origin}${location.pathname}${qParam}`
         : `Code: ${roomCode}`;
       const fmtLabel = Engine.getMatchFormat(matchFormat).label;
-      return `👑 Join my Carrom King 3D Private Room!\n${otpLine}Room Code: ${roomCode}\nFormat: ${fmtLabel} · Shot Timer: ${formatShotSummary(shotTimes)}\nDirect Link: ${joinLink}\nDownload Android APK (v1.4): ${APK_RELEASE_URL}`;
+      return `👑 Join my Carrom King 3D Private Room!\n${otpLine}Room Code: ${roomCode}\nFormat: ${fmtLabel} · Shot Timer: ${formatShotSummary(shotTimes)}\nDirect Link: ${joinLink}\nDownload Android APK (v1.5): ${APK_RELEASE_URL}`;
     }
-    return `👑 Play Carrom King 3D with me!\n${pName} · ${progress.cupsWon} 🏆 Cups · ${totalStars}/${maxStars} ★ Stars\nDownload Free Offline Android APK (v1.4):\n${APK_RELEASE_URL}`;
+    return `👑 Play Carrom King 3D with me!\n${pName} · ${progress.cupsWon} 🏆 Cups · ${totalStars}/${maxStars} ★ Stars\nDownload Free Offline Android APK (v1.5):\n${APK_RELEASE_URL}`;
   }
 
   function shareRoomOnWhatsApp() {
@@ -2296,7 +2330,7 @@
     $('shareMessageBox').value = getShareText(activeShareTab);
     $('shareQrCaption').textContent = (activeShareTab === 'room' && roomCode)
       ? (activeOtp ? `Scan OTP ${formatOtp(activeOtp)}` : `Scan to Join ${roomCode}`)
-      : 'Scan to Download APK v1.4';
+      : 'Scan to Download APK v1.5';
     if (QR) {
       QR.draw($('shareQrCanvas'), getShareQrUrl(activeShareTab), { size: 220, fg: '#2b160b', bg: '#fbf4e6', quiet: 3 });
     }
@@ -2345,7 +2379,7 @@
     g.textAlign = 'left'; g.fillStyle = '#e6c57a'; g.font = 'bold 19px sans-serif';
     g.fillText(`🏆 Cups: ${progress.cupsWon}    ★ Stars: ${getTotalChallengeStars()}/${Engine.TRICK_SHOTS.length * 3}    Wins: ${progress.matchesWon}`, 62, 386);
     g.fillStyle = '#c4b196'; g.font = '15px sans-serif';
-    g.fillText('Scan QR to play Carrom King 3D v1.4 on Android!', 62, 420);
+    g.fillText('Scan QR to play Carrom King 3D v1.5 on Android!', 62, 420);
 
     // Embedded scannable QR code
     if (QR) {
@@ -2354,7 +2388,7 @@
       g.fillStyle = '#fbf4e6'; g.fillRect(542, 130, 200, 200);
       g.drawImage(qrC, 542, 130);
       g.fillStyle = '#ffe18f'; g.font = 'bold 15px sans-serif'; g.textAlign = 'center';
-      g.fillText(activeShareTab === 'room' && roomCode ? (activeOtp ? `OTP: ${formatOtp(activeOtp)}` : `JOIN: ${roomCode}`) : 'GET APK v1.4', 642, 355);
+      g.fillText(activeShareTab === 'room' && roomCode ? (activeOtp ? `OTP: ${formatOtp(activeOtp)}` : `JOIN: ${roomCode}`) : 'GET APK v1.5', 642, 355);
     }
 
     const dataUrl = c.toDataURL('image/png');
@@ -2413,7 +2447,7 @@
     const linkLine = (!IS_ANDROID_APP && location.protocol.startsWith('http'))
       ? `${location.origin}${location.pathname}?otp=${pass.otp}\n`
       : '';
-    return `🔐 Carrom King 3D — Online Multiplayer OTP\nGame OTP: ${formatOtp(pass.otp)} (Room: ${pass.code})\n${arenaName} · ${ruleLabel} · ${fmtLabel} · Timer: ${timerLabel}\nPrize: ${Number(pass.prize || 2000).toLocaleString()} · Valid ~${minsLeft} min\n${linkLine}APK v1.4: ${APK_RELEASE_URL}`;
+    return `🔐 Carrom King 3D — Online Multiplayer OTP\nGame OTP: ${formatOtp(pass.otp)} (Room: ${pass.code})\n${arenaName} · ${ruleLabel} · ${fmtLabel} · Timer: ${timerLabel}\nPrize: ${Number(pass.prize || 2000).toLocaleString()} · Valid ~${minsLeft} min\n${linkLine}APK v1.5: ${APK_RELEASE_URL}`;
   }
 
   function updateAdminServerRow() {
@@ -2814,7 +2848,7 @@
   // ---------- WebSocket Multiplayer ----------
   function getTargetWsUrl() {
     if (customWsUrl && /^wss?:\/\//i.test(customWsUrl)) return customWsUrl;
-    if (IS_ANDROID_APP) return null;
+    if (IS_ANDROID_APP) return DEFAULT_CLOUD_WS_URL;
     return `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/ws`;
   }
 

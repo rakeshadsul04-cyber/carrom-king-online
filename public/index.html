@@ -25,7 +25,8 @@
             <button class="wallet-bonus-btn" id="btnClaimBonus" type="button" title="Claim +5,000 Free Coins">+5K</button>
           </div>
           <button class="btn btn-icon home-icon-btn" id="btnHomeMute" type="button" title="Toggle sound" aria-label="Toggle sound">🔊</button>
-          <a class="btn btn-apk btn-xs" id="btnHomeDownloadApk" href="/download/carrom-king.apk" download="carrom-king-v1.4.apk">APK</a>
+          <button class="btn btn-xs hidden" id="btnGoogleAuth" type="button" title="Sign in with Google to sync profile">G Sign In</button>
+          <a class="btn btn-apk btn-xs" id="btnHomeDownloadApk" href="/download/carrom-king.apk" download="carrom-king-v1.5.apk">APK</a>
         </div>
       </header>
 
@@ -267,14 +268,9 @@
           </div>
         </div>
 
-        <!-- 3D Board Stage with Left Reaction Dock & Right Power Gauge -->
-        <div class="board-wrap" id="boardWrap">
-          <canvas id="boardCanvas" width="900" height="900" aria-label="Interactive 3D Carrom board canvas"></canvas>
-
-          <!-- Floating Speech Bubble -->
-          <div class="speech-bubble hidden" id="speechBubble" role="status">Good luck! 🤝</div>
-
-          <!-- Left-Edge Quick Emoji & Chat Dock -->
+        <!-- 3D Board Stage with Left Reaction Dock & Right Power Gauge OUTSIDE the Board -->
+        <div class="board-stage-row">
+          <!-- Left-Side Quick Emoji & Chat Dock -->
           <div class="edge-dock left" aria-label="Quick reactions">
             <button class="dock-btn chat-toggle" id="btnFocusChat" type="button" title="Chat">💬</button>
             <button class="dock-btn emoji-btn" type="button" data-emoji="👍" title="Thumbs up">👍</button>
@@ -282,7 +278,16 @@
             <button class="dock-btn emoji-btn" type="button" data-emoji="😀" title="Smile">😀</button>
           </div>
 
-          <!-- Right-Edge Live Vertical POWER Meter -->
+          <div class="board-wrap" id="boardWrap">
+            <canvas id="boardCanvas" width="900" height="900" aria-label="Interactive 3D Carrom board canvas"></canvas>
+
+            <!-- Floating Speech Bubble -->
+            <div class="speech-bubble hidden" id="speechBubble" role="status">Good luck! 🤝</div>
+
+            <div class="board-toast" id="boardToast" role="status" aria-live="polite"></div>
+          </div>
+
+          <!-- Right-Side Live Vertical POWER Meter -->
           <div class="power-gauge-wrap" aria-label="Shot power meter">
             <span class="power-gauge-label">POWER</span>
             <div class="power-gauge-track">
@@ -290,8 +295,6 @@
             </div>
             <span class="power-gauge-pct" id="powerGaugePct">0%</span>
           </div>
-
-          <div class="board-toast" id="boardToast" role="status" aria-live="polite"></div>
         </div>
 
         <!-- Bottom Tactile Slider + STRIKE! Button + Tool Pills -->
@@ -856,5 +859,6 @@
   <script src="qr.js"></script>
   <script src="audio.js"></script>
   <script src="client.js"></script>
+  <script type="module" src="firebase-client.js"></script>
 </body>
 </html>

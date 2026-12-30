@@ -1,0 +1,11 @@
+/.git/
+/.gitignore
+/android/
+/releases/
+/dist/
+/tests/
+/scratch/
+/*.apk
+/*.keystore
+/*.log
+/README.md

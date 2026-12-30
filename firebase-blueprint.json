@@ -1,0 +1,87 @@
+{
+  "entities": {
+    "PlayerProfile": {
+      "title": "Player Profile",
+      "description": "Authenticated player's Carrom King 3D profile, wallet coins, and stats",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the player",
+          "maxLength": 128
+        },
+        "name": {
+          "type": "string",
+          "description": "Player display name",
+          "maxLength": 32
+        },
+        "coins": {
+          "type": "number",
+          "description": "Player coin balance"
+        },
+        "lvl": {
+          "type": "number",
+          "description": "Player level"
+        },
+        "wins": {
+          "type": "number",
+          "description": "Total matches won"
+        },
+        "strikerSkin": {
+          "type": "string",
+          "description": "Selected striker skin ID",
+          "maxLength": 32
+        },
+        "updatedAt": {
+          "type": "number",
+          "description": "Last update epoch ms"
+        }
+      },
+      "required": ["uid", "name", "coins", "lvl", "wins", "strikerSkin", "updatedAt"]
+    },
+    "LeaderboardEntry": {
+      "title": "Leaderboard Entry",
+      "description": "Global Carrom King 3D parlour leaderboard entry (written by server Admin SDK)",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 32 },
+        "avatar": { "type": "number" },
+        "lvl": { "type": "number" },
+        "trophies": { "type": "number" },
+        "wins": { "type": "number" },
+        "winRate": { "type": "number" },
+        "arena": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["name", "trophies", "wins", "updatedAt"]
+    },
+    "MatchRecord": {
+      "title": "Match Record",
+      "description": "Completed online match summary (written by server Admin SDK)",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "maxLength": 16 },
+        "arenaId": { "type": "string", "maxLength": 32 },
+        "ruleMode": { "type": "string", "maxLength": 24 },
+        "winnerName": { "type": "string", "maxLength": 32 },
+        "loserName": { "type": "string", "maxLength": 32 },
+        "finishedAt": { "type": "number" }
+      },
+      "required": ["arenaId", "winnerName", "finishedAt"]
+    }
+  },
+  "firestore": {
+    "/players/{uid}": {
+      "schema": "PlayerProfile",
+      "description": "Private player profile synced by the authenticated owner"
+    },
+    "/leaderboard/{entryId}": {
+      "schema": "LeaderboardEntry",
+      "description": "Server-managed global leaderboard (read-only for clients, written via Admin SDK)"
+    },
+    "/matches/{matchId}": {
+      "schema": "MatchRecord",
+      "description": "Server-managed match history (written via Admin SDK)"
+    }
+  }
+}

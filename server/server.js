@@ -10,6 +10,7 @@ const path = require('path');
 const crypto = require('crypto');
 const Engine = require('../shared/engine.js');
 const { attachWebSocketServer } = require('./ws.js');
+const { createFirebaseStore } = require('./firebase-store.js');
 
 const PUBLIC_DIR = path.resolve(__dirname, '../public');
 const SHARED_ENGINE_PATH = path.resolve(__dirname, '../shared/engine.js');
@@ -89,9 +90,20 @@ function createCarromServer(options) {
     if (!quiet) console.log.apply(console, arguments);
   }
 
+  const firebaseStore = createFirebaseStore({ log, disableFirebase: !!opts.disableFirebase });
+  if (firebaseStore.enabled) {
+    firebaseStore.loadLeaderboard(leaderboard).then((remoteList) => {
+      if (Array.isArray(remoteList) && remoteList.length) {
+        leaderboard.splice(0, leaderboard.length, ...remoteList);
+        log(`Loaded ${remoteList.length} leaderboard entries from Firestore`);
+      }
+    }).catch(() => {});
+  }
+
   function recordMatchResult(winnerProfile, loserProfile, arenaId) {
     if (!winnerProfile) return;
     const arenaName = Engine.getArena(arenaId).name;
+    const changed = [];
     let entry = leaderboard.find((e) => e.name === winnerProfile.name);
     if (entry) {
       entry.trophies += 30;
@@ -111,13 +123,28 @@ function createCarromServer(options) {
       };
       leaderboard.push(entry);
     }
+    changed.push(entry);
     if (loserProfile) {
       const lEntry = leaderboard.find((e) => e.name === loserProfile.name);
-      if (lEntry) lEntry.trophies = Math.max(1000, lEntry.trophies - 12);
+      if (lEntry) {
+        lEntry.trophies = Math.max(1000, lEntry.trophies - 12);
+        changed.push(lEntry);
+      }
     }
     leaderboard.sort((a, b) => b.trophies - a.trophies);
     leaderboard.forEach((e, idx) => { e.rank = idx + 1; });
     if (leaderboard.length > 20) leaderboard.length = 20;
+
+    if (firebaseStore.enabled) {
+      firebaseStore.saveLeaderboardEntries(changed);
+      firebaseStore.saveMatchRecord({
+        id: `${Date.now()}_${crypto.randomBytes(4).toString('hex')}`,
+        arenaId,
+        winnerName: winnerProfile.name,
+        loserName: loserProfile ? loserProfile.name : '',
+        points: [entry.trophies, 0]
+      });
+    }
   }
 
   function clearRoomTimers(room) {
@@ -1347,8 +1374,20 @@ function createCarromServer(options) {
         activeRooms: rooms.size,
         onlinePlayers: clients.size,
         queueSize: queue.length,
-        activeOtps
+        activeOtps,
+        firestoreEnabled: firebaseStore.enabled
       }));
+      return;
+    }
+
+    if (reqPath === '/firebase-applet-config.json') {
+      if (!firebaseStore.config) {
+        res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false, error: 'Firebase config not present' }));
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache' });
+      res.end(JSON.stringify(firebaseStore.config));
       return;
     }
 
@@ -1400,7 +1439,10 @@ function createCarromServer(options) {
     }
 
     if (reqPath === '/download/carrom-king.apk') {
-      const apkPath = path.resolve(__dirname, '../dist/carrom-king-v1.4.apk');
+      const v15Path = path.resolve(__dirname, '../dist/carrom-king-v1.5.apk');
+      const v14Path = path.resolve(__dirname, '../dist/carrom-king-v1.4.apk');
+      const apkPath = fs.existsSync(v15Path) ? v15Path : v14Path;
+      const dlName = fs.existsSync(v15Path) ? 'carrom-king-v1.5.apk' : 'carrom-king-v1.4.apk';
       fs.stat(apkPath, (err, stat) => {
         if (err || !stat.isFile()) {
           res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -1409,7 +1451,7 @@ function createCarromServer(options) {
         }
         res.writeHead(200, {
           'Content-Type': 'application/vnd.android.package-archive',
-          'Content-Disposition': 'attachment; filename="carrom-king-v1.4.apk"',
+          'Content-Disposition': `attachment; filename="${dlName}"`,
           'Content-Length': stat.size,
           'Cache-Control': 'no-cache'
         });
@@ -1477,8 +1519,8 @@ function createCarromServer(options) {
 }
 
 if (require.main === module) {
-  const port = Number(process.env.PORT) || 3000;
-  const host = process.env.HOST || '0.0.0.0';
+  const port = Number(process.env.PORT) || 8080;
+  const host = process.env.K_SERVICE ? '0.0.0.0' : (process.env.HOST || '127.0.0.1');
   const srv = createCarromServer({ quiet: false });
   srv.httpServer.listen(port, host, () => {
     console.log(`Carrom King Online server listening on http://${host}:${port}`);

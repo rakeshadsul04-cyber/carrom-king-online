@@ -268,16 +268,8 @@
           </div>
         </div>
 
-        <!-- 3D Board Stage with Left Reaction Dock & Right Power Gauge OUTSIDE the Board -->
+        <!-- 3D Board Stage (Full-Width Enlarged Board) -->
         <div class="board-stage-row">
-          <!-- Left-Side Quick Emoji & Chat Dock -->
-          <div class="edge-dock left" aria-label="Quick reactions">
-            <button class="dock-btn chat-toggle" id="btnFocusChat" type="button" title="Chat">💬</button>
-            <button class="dock-btn emoji-btn" type="button" data-emoji="👍" title="Thumbs up">👍</button>
-            <button class="dock-btn emoji-btn" type="button" data-emoji="🔥" title="Fire">🔥</button>
-            <button class="dock-btn emoji-btn" type="button" data-emoji="😀" title="Smile">😀</button>
-          </div>
-
           <div class="board-wrap" id="boardWrap">
             <canvas id="boardCanvas" width="900" height="900" aria-label="Interactive 3D Carrom board canvas"></canvas>
 
@@ -285,15 +277,6 @@
             <div class="speech-bubble hidden" id="speechBubble" role="status">Good luck! 🤝</div>
 
             <div class="board-toast" id="boardToast" role="status" aria-live="polite"></div>
-          </div>
-
-          <!-- Right-Side Live Vertical POWER Meter -->
-          <div class="power-gauge-wrap" aria-label="Shot power meter">
-            <span class="power-gauge-label">POWER</span>
-            <div class="power-gauge-track">
-              <div class="power-gauge-fill" id="powerGaugeFill"></div>
-            </div>
-            <span class="power-gauge-pct" id="powerGaugePct">0%</span>
           </div>
         </div>
 
@@ -317,6 +300,18 @@
             <button class="tool-pill hidden" id="btnPauseTimer" type="button" title="Pause or resume local match timer">⏸️ Pause</button>
             <button class="tool-pill share-accent" id="btnShareQuick" type="button" title="Invite &amp; share with friends">📤 Share</button>
             <div class="turn-hint" id="turnHint">Drag to Aim • Release to Strike</div>
+          </div>
+        </div>
+
+        <!-- Bottom Chat & Quick Reactions Bar (Below Board) -->
+        <div class="bottom-chat-dock" aria-label="Quick reactions and chat">
+          <button class="dock-btn chat-toggle bottom-chat-btn" id="btnFocusChat" type="button" title="Open Chat">💬 <span>Chat</span></button>
+          <div class="bottom-emoji-row">
+            <button class="dock-btn emoji-btn" type="button" data-emoji="👍" title="Thumbs up">👍</button>
+            <button class="dock-btn emoji-btn" type="button" data-emoji="🔥" title="Fire">🔥</button>
+            <button class="dock-btn emoji-btn" type="button" data-emoji="😀" title="Smile">😀</button>
+            <button class="dock-btn emoji-btn" type="button" data-emoji="👏" title="Clap">👏</button>
+            <button class="dock-btn emoji-btn" type="button" data-emoji="👑" title="King">👑</button>
           </div>
         </div>
       </section>
